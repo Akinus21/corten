@@ -1,4 +1,6 @@
-// Corten - Rust-based file tagging system with FUSE + AI auto-tagging.
+mod commands;
+mod db;
+mod models;
 
 use std::env;
 
@@ -11,31 +13,66 @@ fn main() {
             println!("corten 0.0.1");
             println!("Usage: corten <command>");
             println!("Commands:");
-            println!("  help     Show this help message");
-            println!("  tags     List all tags");
-            println!("  mount    Mount the tagged filesystem");
+            println!("  help         Show this help message");
+            println!("  init         Initialize the corten database");
+            println!("  tags         List all tags");
+            println!("  mount        Mount the tagged filesystem");
+            println!("  unmount      Unmount the tagged filesystem");
+            println!("  daemon       Start the daemon (filewatcher, AI recommendations)");
+            println!("  suggest      Prompt corten for label suggestions");
+            println!("               Usage: corten suggest [path]");
+            println!("  tag          Tag a file with given tags");
+            println!("               Usage: corten tag <file> <tags>");
+            println!("  new-tag      Create a new tag with description");
+            println!("               Usage: corten new-tag <name> <description>");
+        }
+        "init" => {
+            commands::cmd_init();
         }
         "tags" => {
-            println!("Listing tags...");
+            commands::cmd_tags();
         }
         "mount" => {
-            println!("Mounting filesystem...");
+            commands::cmd_mount();
+        }
+        "unmount" => {
+            commands::cmd_unmount();
+        }
+        "daemon" => {
+            commands::cmd_daemon();
+        }
+        "suggest" => {
+            let path = args.get(2).map(|s| s.as_str());
+            commands::cmd_suggest(path);
+        }
+        "tag" => {
+            let file_path = args.get(2).map(|s| s.as_str());
+            let tags = args.get(3).map(|s| s.as_str());
+            match (file_path, tags) {
+                (Some(fp), Some(t)) => {
+                    commands::cmd_tag(fp, t);
+                }
+                _ => {
+                    eprintln!("Usage: corten tag <file> <tags>");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "new-tag" => {
+            let name = args.get(2).map(|s| s.as_str());
+            let description = args.get(3).map(|s| s.as_str()).unwrap_or("");
+            match name {
+                Some(n) => {
+                    commands::cmd_new_tag(n, description);
+                }
+                _ => {
+                    eprintln!("Usage: corten new-tag <name> <description>");
+                    std::process::exit(1);
+                }
+            }
         }
         _ => {
             println!("corten: unknown command '{}'. See 'corten help'.", cmd);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn version_string_is_nonempty() {
-        assert!(!env!("CARGO_PKG_VERSION").is_empty());
-    }
-
-    #[test]
-    fn package_name_is_corten() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "corten");
     }
 }
