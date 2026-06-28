@@ -87,6 +87,24 @@ pub fn get_tags_for_file(conn: &Connection, file_path: &str) -> Result<Vec<(i64,
     Ok(tags)
 }
 
+pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE tags SET name = ?1, description = ?2 WHERE id = ?3",
+        [name, description, &tag_id.to_string()],
+    )?;
+    Ok(())
+}
+
+pub fn get_tag_by_id(conn: &Connection, tag_id: i64) -> Result<Option<(i64, String, String)>> {
+    let mut stmt = conn.prepare("SELECT id, name, description FROM tags WHERE id = ?1")?;
+    let mut rows = stmt.query([tag_id])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some((row.get(0)?, row.get(1)?, row.get(2)?)))
+    } else {
+        Ok(None)
+    }
+}
+
 pub fn get_all_file_tags(conn: &Connection) -> Result<Vec<(String, i64, String, String)>> {
     let mut stmt = conn.prepare(
         "SELECT ft.file_path, t.id, t.name, t.description
