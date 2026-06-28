@@ -1,0 +1,309 @@
+use crate::db;
+use fuse::{
+    FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
+};
+use libc::ENOENT;
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Mutex;
+use time::Timespec;
+
+static MOUNT_POINT: once_cell::sync::Lazy<Mutex<Option<String>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(None));
+
+pub fn get_mount_point() -> Option<String> {
+    MOUNT_POINT.lock().unwrap().clone()
+}
+
+fn set_mount_point(path: String) {
+    let mut mp = MOUNT_POINT.lock().unwrap();
+    *mp = Some(path);
+}
+
+fn clear_mount_point() {
+    let mut mp = MOUNT_POINT.lock().unwrap();
+    *mp = None;
+}
+
+fn timespec_now() -> Timespec {
+    Timespec {
+        sec: 0,
+        nsec: 0,
+    }
+}
+
+pub struct CortenFs {
+    db: rusqlite::Connection,
+}
+
+impl CortenFs {
+    pub fn new() -> Self {
+        let db = db::init_db().expect("Failed to open database");
+        Self { db }
+    }
+}
+
+impl Default for CortenFs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Filesystem for CortenFs {
+    fn lookup(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, reply: ReplyEntry) {
+        let name_str = name.to_string_lossy();
+        let tags = match db::get_all_tags(&self.db) {
+            Ok(t) => t,
+            Err(_) => {
+                reply.error(ENOENT);
+                return;
+            }
+        };
+
+        if parent == 1 {
+            for (id, tag_name, _) in &tags {
+                if tag_name == &name_str {
+                    let ts = timespec_now();
+                    let attr = FileAttr {
+                        ino: (*id + 10) as u64,
+                        size: 4096,
+                        blocks: 1,
+                        atime: ts,
+                        mtime: ts,
+                        ctime: ts,
+                        crtime: ts,
+                        kind: FileType::Directory,
+                        perm: 0o755,
+                        nlink: 2,
+                        uid: 0,
+                        gid: 0,
+                        rdev: 0,
+                        flags: 0,
+                    };
+                    let ttl = Timespec { sec: 3600, nsec: 0 };
+                    reply.entry(&ttl, &attr, 0);
+                    return;
+                }
+            }
+        }
+
+        reply.error(ENOENT);
+    }
+
+    fn getattr(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyAttr) {
+        let ts = timespec_now();
+        let ttl = Timespec { sec: 3600, nsec: 0 };
+
+        if ino == 1 {
+            let attr = FileAttr {
+                ino: 1,
+                size: 4096,
+                blocks: 1,
+                atime: ts,
+                mtime: ts,
+                ctime: ts,
+                crtime: ts,
+                kind: FileType::Directory,
+                perm: 0o755,
+                nlink: 2,
+                uid: 0,
+                gid: 0,
+                rdev: 0,
+                flags: 0,
+            };
+            reply.attr(&ttl, &attr);
+            return;
+        }
+
+        let tag_id = (ino - 10) as i64;
+        if let Ok(tags) = db::get_all_tags(&self.db) {
+            if tags.iter().any(|(id, _, _)| *id == tag_id) {
+                let file_count = db::get_all_file_tags(&self.db)
+                    .ok()
+                    .map(|fts| fts.iter().filter(|(_, tid, _, _)| *tid == tag_id).count())
+                    .unwrap_or(0);
+                let attr = FileAttr {
+                    ino,
+                    size: 4096,
+                    blocks: 1,
+                    atime: ts,
+                    mtime: ts,
+                    ctime: ts,
+                    crtime: ts,
+                    kind: FileType::Directory,
+                    perm: 0o755,
+                    nlink: (file_count + 2) as u32,
+                    uid: 0,
+                    gid: 0,
+                    rdev: 0,
+                    flags: 0,
+                };
+                reply.attr(&ttl, &attr);
+                return;
+            }
+        }
+
+        reply.error(ENOENT);
+    }
+
+    fn readdir(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, mut reply: ReplyDirectory) {
+        if ino == 1 {
+            let tags = match db::get_all_tags(&self.db) {
+                Ok(t) => t,
+                Err(_) => {
+                    reply.error(ENOENT);
+                    return;
+                }
+            };
+
+            let entries: Vec<(u64, i64, FileType, &str)> = vec![
+                (1, 0, FileType::Directory, "."),
+                (1, 1, FileType::Directory, ".."),
+            ];
+            let mut all_entries: Vec<(u64, i64, FileType, &str)> = entries;
+            for (i, (id, tag_name, _)) in tags.iter().enumerate() {
+                all_entries.push((*id as u64 + 10, (i + 2) as i64, FileType::Directory, tag_name.as_str()));
+            }
+
+            for entry in all_entries.iter().skip(offset as usize) {
+                reply.add(entry.0, entry.1, entry.2, entry.3);
+            }
+            reply.ok();
+        } else if ino > 10 {
+            let tag_id = (ino - 10) as i64;
+            let tag_name = match db::get_all_tags(&self.db) {
+                Ok(tags) => tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()),
+                Err(_) => None,
+            };
+
+            let Some(tag_name) = tag_name else {
+                reply.error(ENOENT);
+                return;
+            };
+
+            let file_tags = match db::get_all_file_tags(&self.db) {
+                Ok(fts) => fts,
+                Err(_) => {
+                    reply.error(ENOENT);
+                    return;
+                }
+            };
+
+            let entries: Vec<(u64, i64, FileType, String)> = vec![
+                (ino, 0, FileType::Directory, ".".to_string()),
+                (1, 1, FileType::Directory, "..".to_string()),
+            ];
+
+            let mut all_entries: Vec<(u64, i64, FileType, String)> = entries;
+            let mut idx = 2i64;
+            for (file_path, _, ft_tag_name, _) in &file_tags {
+                if *ft_tag_name == tag_name {
+                    let file_name = std::path::Path::new(file_path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| file_path.clone());
+                    all_entries.push((ino + 1000 + idx as u64, idx, FileType::Symlink, file_name));
+                    idx += 1;
+                }
+            }
+
+            for entry in all_entries.iter().skip(offset as usize) {
+                reply.add(entry.0, entry.1, entry.2, entry.3.as_str());
+            }
+            reply.ok();
+        } else {
+            reply.error(ENOENT);
+        }
+    }
+
+    fn readlink(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyData) {
+        if ino > 1100 {
+            let file_tags = match db::get_all_file_tags(&self.db) {
+                Ok(fts) => fts,
+                Err(_) => {
+                    reply.error(ENOENT);
+                    return;
+                }
+            };
+
+            for (file_path, _, _, _) in &file_tags {
+                let base_ino = 1100 + file_path.len() as u64;
+                if ino >= base_ino && ino < base_ino + 100 {
+                    reply.data(file_path.as_bytes());
+                    return;
+                }
+            }
+        }
+        reply.error(ENOENT);
+    }
+
+    fn open(&mut self, _req: &fuse::Request, ino: u64, _flags: u32, reply: fuse::ReplyOpen) {
+        if ino > 10 {
+            reply.opened(0, 0);
+        } else {
+            reply.error(ENOENT);
+        }
+    }
+
+    fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, reply: ReplyData) {
+        if ino > 1100 {
+            let file_tags = match db::get_all_file_tags(&self.db) {
+                Ok(fts) => fts,
+                Err(_) => {
+                    reply.error(ENOENT);
+                    return;
+                }
+            };
+
+            for (file_path, _, _, _) in &file_tags {
+                let base_ino = 1100 + file_path.len() as u64;
+                if ino >= base_ino && ino < base_ino + 100 {
+                    let content = file_path.as_bytes();
+                    if offset as usize >= content.len() {
+                        reply.data(&[]);
+                    } else {
+                        reply.data(&content[offset as usize..]);
+                    }
+                    return;
+                }
+            }
+        }
+        reply.error(ENOENT);
+    }
+}
+
+pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
+    let options: Vec<&OsStr> = vec![];
+    let mount_path_owned = mount_path.to_string();
+
+    std::thread::spawn(move || {
+        if let Err(e) = fuse::mount(CortenFs::new(), &Path::new(&mount_path_owned), &options) {
+            eprintln!("FUSE mount error: {}", e);
+        }
+    });
+
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    set_mount_point(mount_path.to_string());
+    Ok(())
+}
+
+pub fn unmount_filesystem() -> Result<(), String> {
+    let mount_path = get_mount_point().ok_or("No filesystem mounted")?;
+
+    #[cfg(unix)]
+    {
+        let output = Command::new("fusermount")
+            .args(["-u", &mount_path])
+            .output()
+            .map_err(|e| e.to_string())?;
+
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).to_string());
+        }
+    }
+
+    clear_mount_point();
+    Ok(())
+}
