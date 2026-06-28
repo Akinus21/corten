@@ -2,7 +2,7 @@ name: Level 1 — Main
 
 on:
   push:
-    branches: [main]
+    branches: [main]  # edit if your default branch is named differently
 
 # Workflow-level env. All values default if their corresponding
 # repo variable is unset; users configure via Forgejo repo
@@ -181,6 +181,11 @@ jobs:
 
       - name: Build + Test (iteration 0)
         id: build
+        # Don't fail the job on this step's exit code - the AI-fix
+        # loop below may successfully fix the build. The job's final
+        # status is determined by whether the AI-fix loop (or the
+        # build, if no fix was needed) produced a green build.
+        continue-on-error: true
         run: |
           set -o pipefail
           case "${{ needs.detect.outputs.language }}" in
@@ -206,7 +211,7 @@ jobs:
           esac
 
       - name: AI-fix loop (3 attempts)
-        if: failure()
+        if: steps.build.outcome == 'failure'
         run: |
           set -uo pipefail
           for iter in 1 2 3; do
@@ -290,7 +295,8 @@ jobs:
     needs: [detect, build-iterate]
     if: |
       needs.build-iterate.result == 'success' &&
-      contains(github.event.head_commit.message, '[release-bot-skip]') == false
+      contains(github.event.head_commit.message, '[release-bot-skip]') == false &&
+      needs.detect.outputs.language != 'other'
     runs-on: rust-ci
     outputs:
       version:    ${{ steps.bump.outputs.version }}
@@ -931,7 +937,12 @@ jobs:
   # ============================================================
   tidy:
     needs: [release, bottles]
-    if: needs.release.result == 'success' && needs.bottles.result == 'success'
+    # tidy should run on every successful level-1 push, regardless of
+    # whether release/bottles ran (they're skipped for language=other).
+    # Accept either 'success' or 'skipped' from each upstream job.
+    if: |
+      (needs.release.result == 'success' || needs.release.result == 'skipped') &&
+      (needs.bottles.result == 'success' || needs.bottles.result == 'skipped')
     runs-on: rust-ci
     steps:
       - name: Delete orphaned issue branches + toggle stale labels
