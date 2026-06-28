@@ -1,0 +1,16 @@
+[package]
+name = "corten"
+version = "0.0.1"
+authors = ["Akinus21 <your.email@example.com>"]
+edition = "2021"
+description = "Rust-based file tagging system with a FUSE virtual filesystem, semantic tag taxonomy, and built-in AI auto-tagging."
+license = "MIT"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
