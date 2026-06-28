@@ -7,6 +7,9 @@ description = "Rust-based file tagging system with a FUSE virtual filesystem, se
 license = "MIT"
 
 [dependencies]
+rusqlite = { version = "0.31", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+dirs = "5.0"
 
 [profile.release]
 opt-level = "z"
