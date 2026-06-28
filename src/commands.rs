@@ -1,6 +1,8 @@
 use crate::db::{self, get_db_path};
-use crate::fuse_fs;
 use std::path::Path;
+
+#[cfg(feature = "fuse")]
+use crate::fuse_fs;
 
 pub fn cmd_init() {
     match db::init_db() {
@@ -53,14 +55,22 @@ pub fn cmd_mount() {
         .to_string();
 
     if std::path::Path::new(&mount_path).exists() {
-        match fuse_fs::mount_filesystem(&mount_path) {
-            Ok(()) => {
-                println!("Mounting filesystem at {}...", mount_path);
+        #[cfg(feature = "fuse")]
+        {
+            match fuse_fs::mount_filesystem(&mount_path) {
+                Ok(()) => {
+                    println!("Mounting filesystem at {}...", mount_path);
+                }
+                Err(e) => {
+                    eprintln!("Error mounting filesystem: {}", e);
+                    std::process::exit(1);
+                }
             }
-            Err(e) => {
-                eprintln!("Error mounting filesystem: {}", e);
-                std::process::exit(1);
-            }
+        }
+        #[cfg(not(feature = "fuse"))]
+        {
+            eprintln!("FUSE support not enabled. Rebuild with --features fuse to enable mount/unmount.");
+            std::process::exit(1);
         }
     } else {
         eprintln!("Mount point '{}' does not exist. Create it with: mkdir -p {}", mount_path, mount_path);
@@ -69,14 +79,22 @@ pub fn cmd_mount() {
 }
 
 pub fn cmd_unmount() {
-    match fuse_fs::unmount_filesystem() {
-        Ok(()) => {
-            println!("Unmounted filesystem.");
+    #[cfg(feature = "fuse")]
+    {
+        match fuse_fs::unmount_filesystem() {
+            Ok(()) => {
+                println!("Unmounted filesystem.");
+            }
+            Err(e) => {
+                eprintln!("Error unmounting filesystem: {}", e);
+                std::process::exit(1);
+            }
         }
-        Err(e) => {
-            eprintln!("Error unmounting filesystem: {}", e);
-            std::process::exit(1);
-        }
+    }
+    #[cfg(not(feature = "fuse"))]
+    {
+        eprintln!("FUSE support not enabled. Rebuild with --features fuse to enable mount/unmount.");
+        std::process::exit(1);
     }
 }
 

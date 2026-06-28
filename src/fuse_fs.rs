@@ -1,5 +1,5 @@
 use crate::db;
-use fuse::{
+use fuser::{
     FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
 };
 use libc::ENOENT;

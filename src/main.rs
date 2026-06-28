@@ -1,7 +1,9 @@
 mod commands;
 mod db;
-mod fuse_fs;
 mod models;
+
+#[cfg(feature = "fuse")]
+mod fuse_fs;
 
 use std::env;
 
