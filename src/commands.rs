@@ -1,4 +1,5 @@
 use crate::db::{self, get_db_path};
+use crate::fuse_fs;
 use std::path::Path;
 
 pub fn cmd_init() {
@@ -45,11 +46,38 @@ pub fn cmd_tags() {
 }
 
 pub fn cmd_mount() {
-    println!("Mounting filesystem... (FUSE mount not yet implemented)");
+    let mount_path = dirs::home_dir()
+        .map(|h| h.join("Corten"))
+        .unwrap_or_else(|| std::path::PathBuf::from("./Corten"))
+        .to_string_lossy()
+        .to_string();
+
+    if std::path::Path::new(&mount_path).exists() {
+        match fuse_fs::mount_filesystem(&mount_path) {
+            Ok(()) => {
+                println!("Mounting filesystem at {}...", mount_path);
+            }
+            Err(e) => {
+                eprintln!("Error mounting filesystem: {}", e);
+                std::process::exit(1);
+            }
+        }
+    } else {
+        eprintln!("Mount point '{}' does not exist. Create it with: mkdir -p {}", mount_path, mount_path);
+        std::process::exit(1);
+    }
 }
 
 pub fn cmd_unmount() {
-    println!("Unmounting filesystem... (FUSE unmount not yet implemented)");
+    match fuse_fs::unmount_filesystem() {
+        Ok(()) => {
+            println!("Unmounted filesystem.");
+        }
+        Err(e) => {
+            eprintln!("Error unmounting filesystem: {}", e);
+            std::process::exit(1);
+        }
+    }
 }
 
 pub fn cmd_daemon() {
@@ -81,56 +109,49 @@ pub fn cmd_tag(file_path: &str, tags_input: &str) {
     };
 
     let tag_names: Vec<&str> = tags_input.split(',').map(|s| s.trim()).collect();
-    let mut created = Vec::new();
-    let mut found = Vec::new();
+    let mut tagged = Vec::new();
+    let mut not_found = Vec::new();
 
     for tag_name in &tag_names {
         if tag_name.is_empty() {
             continue;
         }
-        match db::create_tag(&conn, tag_name, "") {
-            Ok(id) => {
-                let exists = db::get_all_tags(&conn)
-                    .map(|tags| tags.iter().any(|(_, n, _)| n == tag_name))
-                    .unwrap_or(false);
-                if exists {
-                    created.push((id, tag_name.to_string()));
+        match db::get_all_tags(&conn) {
+            Ok(tags) => {
+                if let Some((id, _, _)) = tags.iter().find(|(_, n, _)| n == tag_name) {
+                    if let Err(e) = db::tag_file(&conn, file_path, *id) {
+                        eprintln!("Error tagging file: {}", e);
+                    } else {
+                        tagged.push(tag_name.to_string());
+                    }
                 } else {
-                    created.push((id, tag_name.to_string()));
+                    not_found.push(tag_name.to_string());
                 }
             }
             Err(e) => {
-                eprintln!("Error creating tag '{}': {}", tag_name, e);
+                eprintln!("Error fetching tags: {}", e);
             }
         }
     }
 
-    for tag_name in &tag_names {
-        if tag_name.is_empty() {
-            continue;
-        }
-        if let Ok(tags) = db::get_all_tags(&conn) {
-            if let Some((id, _, _)) = tags.iter().find(|(_, n, _)| n == tag_name) {
-                if let Err(e) = db::tag_file(&conn, file_path, *id) {
-                    eprintln!("Error tagging file: {}", e);
-                } else {
-                    found.push(tag_name.to_string());
-                }
-            }
-        }
+    if !not_found.is_empty() {
+        eprintln!("Tag(s) not found: {}. Create them first with: corten new-tag <name> <description>", not_found.join(", "));
+        std::process::exit(1);
     }
 
-    if !found.is_empty() {
-        println!("Tagged '{}' with: {}", file_path, found.join(", "));
-    }
-    if !created.is_empty() {
-        println!("Created new tag(s): {}", created.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", "));
+    if !tagged.is_empty() {
+        println!("Tagged '{}' with: {}", file_path, tagged.join(", "));
     }
 }
 
 pub fn cmd_new_tag(name: &str, description: &str) {
     if name.is_empty() {
         eprintln!("Tag name cannot be empty.");
+        std::process::exit(1);
+    }
+
+    if description.is_empty() {
+        eprintln!("Tag description cannot be empty. Usage: corten new-tag <name> <description>");
         std::process::exit(1);
     }
 
@@ -152,6 +173,59 @@ pub fn cmd_new_tag(name: &str, description: &str) {
                 std::process::exit(1);
             }
             eprintln!("Error creating tag: {}", e);
+            std::process::exit(1);
+        }
+    }
+}
+
+pub fn cmd_edit_tag(id: &str, name: &str, description: &str) {
+    let tag_id = match id.parse::<i64>() {
+        Ok(i) => i,
+        Err(_) => {
+            eprintln!("Invalid tag ID: {}. Use 'corten tags' to see tag IDs.", id);
+            std::process::exit(1);
+        }
+    };
+
+    if name.is_empty() && description.is_empty() {
+        eprintln!("Nothing to update. Provide new name and/or description.");
+        eprintln!("Usage: corten edit-tag <id> [name] [description]");
+        std::process::exit(1);
+    }
+
+    let conn = match db::init_db() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error opening database: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let existing = match db::get_tag_by_id(&conn, tag_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            eprintln!("Tag with id {} not found.", tag_id);
+            std::process::exit(1);
+        }
+        Err(e) => {
+            eprintln!("Error fetching tag: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let new_name = if name.is_empty() { existing.1.as_str() } else { name };
+    let new_desc = if description.is_empty() { existing.2.as_str() } else { description };
+
+    match db::update_tag(&conn, tag_id, new_name, new_desc) {
+        Ok(()) => {
+            println!("Updated tag {}: '{}' - {}", tag_id, new_name, new_desc);
+        }
+        Err(e) => {
+            if e.to_string().contains("UNIQUE constraint failed") {
+                eprintln!("Tag name '{}' already exists.", name);
+                std::process::exit(1);
+            }
+            eprintln!("Error updating tag: {}", e);
             std::process::exit(1);
         }
     }

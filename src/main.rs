@@ -1,5 +1,6 @@
 mod commands;
 mod db;
+mod fuse_fs;
 mod models;
 
 use std::env;
@@ -25,6 +26,8 @@ fn main() {
             println!("               Usage: corten tag <file> <tags>");
             println!("  new-tag      Create a new tag with description");
             println!("               Usage: corten new-tag <name> <description>");
+            println!("  edit-tag     Edit an existing tag's name and/or description");
+            println!("               Usage: corten edit-tag <id> [name] [description]");
         }
         "init" => {
             commands::cmd_init();
@@ -67,6 +70,20 @@ fn main() {
                 }
                 _ => {
                     eprintln!("Usage: corten new-tag <name> <description>");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "edit-tag" => {
+            let id = args.get(2).map(|s| s.as_str());
+            let name = args.get(3).map(|s| s.as_str()).unwrap_or("");
+            let description = args.get(4).map(|s| s.as_str()).unwrap_or("");
+            match id {
+                Some(i) => {
+                    commands::cmd_edit_tag(i, name, description);
+                }
+                _ => {
+                    eprintln!("Usage: corten edit-tag <id> [name] [description]");
                     std::process::exit(1);
                 }
             }
