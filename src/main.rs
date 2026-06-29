@@ -1,6 +1,7 @@
 mod commands;
 mod db;
 mod models;
+mod query;
 mod suggest;
 
 #[cfg(feature = "fuse")]
@@ -37,6 +38,11 @@ fn main() {
             println!("               Usage: corten new-tag <name> <description>");
             println!("  edit-tag     Edit an existing tag's name and/or description");
             println!("               Usage: corten edit-tag <name> [new_name] [description]");
+            println!("  query        Query files by tags");
+            println!("               Usage: corten query <tags> (comma-separated)");
+            println!("               Supports: tag1,tag2 (AND), tag1 or:tag2 (OR), not:tag3 (NOT)");
+            println!("  untagged     List files with no tags");
+            println!("  stats        Show tagging statistics");
         }
         "init" => {
             commands::cmd_init();
@@ -108,6 +114,16 @@ fn main() {
                     std::process::exit(1);
                 }
             }
+        }
+        "query" => {
+            let query_str = args.get(2).map(|s| s.as_str()).unwrap_or("");
+            commands::cmd_query(query_str);
+        }
+        "untagged" => {
+            commands::cmd_untagged();
+        }
+        "stats" => {
+            commands::cmd_stats();
         }
         _ => {
             println!("corten: unknown command '{}'. See 'corten help'.", cmd);
