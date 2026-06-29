@@ -31,7 +31,6 @@ fn clear_mount_point() {
 fn system_time_now() -> SystemTime {
     SystemTime::UNIX_EPOCH
 }
-}
 
 pub struct CortenFs {
     db: rusqlite::Connection,
@@ -81,7 +80,6 @@ impl Filesystem for CortenFs {
                         gid: 0,
                         rdev: 0,
                         flags: 0,
-                        blksize: 512,
                     };
                     let ttl = Duration::from_secs(3600);
                     reply.entry(&ttl, &attr, 0);
@@ -94,7 +92,7 @@ impl Filesystem for CortenFs {
     }
 
     fn getattr(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyAttr) {
-let ts = system_time_now();
+        let ts = system_time_now();
         let ttl = Duration::from_secs(3600);
 
         if ino == 1 {
@@ -114,7 +112,6 @@ let ts = system_time_now();
                 gid: 0,
                 rdev: 0,
                 flags: 0,
-                blksize: 512,
             };
             reply.attr(&ttl, &attr);
             return;
@@ -143,7 +140,6 @@ let ts = system_time_now();
                     gid: 0,
                     rdev: 0,
                     flags: 0,
-                    blksize: 512,
                 };
                 reply.attr(&ttl, &attr);
                 return;
