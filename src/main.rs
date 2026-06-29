@@ -143,7 +143,6 @@ println!("  files        Query files by boolean tag expression");
                 .unwrap()
                 .block_on(commands::cmd_mcp(port));
         }
-        }
         _ => {
             println!("corten: unknown command '{}'. See 'corten help'.", cmd);
         }
