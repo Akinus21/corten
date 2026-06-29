@@ -13,7 +13,7 @@ impl Default for OllamaConfig {
     fn default() -> Self {
         Self {
             base_url: "http://ollama.akinus21.com".to_string(),
-            model: "llama3.2".to_string(),
+            model: "minimax-m2.7:cloud".to_string(),
         }
     }
 }
@@ -22,8 +22,11 @@ impl Default for OllamaConfig {
 pub fn load_config() -> OllamaConfig {
     let config_path = get_config_path();
 
-    // Guard: if config file doesn't exist, return defaults
+    // Guard: if config file doesn't exist, create it with defaults
     if !config_path.exists() {
+        if let Err(e) = create_default_config(&config_path) {
+            eprintln!("Warning: failed to create default config: {}", e);
+        }
         return OllamaConfig::default();
     }
 
@@ -44,6 +47,25 @@ fn get_config_path() -> PathBuf {
     path.push("corten");
     path.push("config.toml");
     path
+}
+
+fn create_default_config(config_path: &PathBuf) -> std::io::Result<()> {
+    if let Some(parent) = config_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let default_config = r#"# Corten Configuration File
+# AI Backend configuration
+[ollama]
+base_url = "http://ollama.akinus21.com"
+model = "minimax-m2.7:cloud"
+
+# File watcher configuration
+[watcher]
+enabled = true
+watch_dirs = ["~/Documents", "~/Downloads"]
+auto_tag_threshold = 0.85
+"#;
+    std::fs::write(config_path, default_config)
 }
 
 #[derive(Debug, Deserialize)]
