@@ -21,7 +21,7 @@ time = "0.1"
 
 [dependencies.fuse]
 package = "fuser"
-version = "0.14"
+version = "0.12"
 optional = true
 
 
