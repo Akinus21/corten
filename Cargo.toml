@@ -6,6 +6,10 @@ edition = "2021"
 description = "Rust-based file tagging system with a FUSE virtual filesystem, semantic tag taxonomy, and built-in AI auto-tagging."
 license = "MIT"
 
+[features]
+default = []
+fuse = ["dep:fuse"]
+
 [dependencies]
 rusqlite = { version = "0.31", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
