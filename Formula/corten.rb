@@ -1,13 +1,17 @@
 class Corten < Formula
   desc "Rust-based file tagging system with FUSE virtual filesystem"
   homepage "https://forge.akinus21.com/akinus/corten"
-  url "https://forge.akinus21.com/akinus/corten.git"
-  version "0.0.13"
+  url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.15/corten"
+  version "0.0.15"
+  sha256 "c5bd40f524fef464521b352764de5fa02ffa254f956e224b8c042ccb4796cba7"
   license "MIT"
 
-  depends_on "rust" => :build
-  depends_on "libfuse3" => :linux
-  depends_on "macfuse" => :optional if OS.mac?
+  bottle do
+    rebuild 1
+    root_url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.15"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: "e58ab28b96c89d619a53d5183bbaf91c06a5009734e26ee74eb6b02bb0a8a721"
+    sha256 cellar: :any_skip_relocation, arm64_linux:  "cfd5c19cce8e96f825db9074bd669de0125cb51e28659745aadd06d7862ebbfc"
+  end
 
   def install
     # Build with fuse feature - FUSE libraries must be available
