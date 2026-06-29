@@ -89,7 +89,7 @@ jobs:
           set -o pipefail
           case "${{ steps.detect.outputs.language }}" in
             rust)
-cargo build --release --features fuse 2>&1 | tee /tmp/build.log
+              cargo build --release --features fuse 2>&1 | tee /tmp/build.log
               cargo test  --release 2>&1 | tee -a /tmp/build.log
               ;;
             go)
