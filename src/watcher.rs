@@ -33,9 +33,12 @@ impl Default for WatcherConfig {
 pub fn load_watcher_config() -> WatcherConfig {
     let config_path = get_config_path();
 
-    // Guard: if config file doesn't exist, return defaults
+    // Guard: if config file doesn't exist, create it with defaults
     if !config_path.exists() {
-        eprintln!("Warning: config.toml not found at {:?}, using defaults", config_path);
+        eprintln!("Warning: config.toml not found at {:?}, creating default config", config_path);
+        if let Err(e) = create_default_config(&config_path) {
+            eprintln!("Warning: failed to create default config: {}, using defaults", e);
+        }
         return WatcherConfig::default();
     }
 
@@ -87,6 +90,25 @@ fn get_config_path() -> PathBuf {
     path.push("corten");
     path.push("config.toml");
     path
+}
+
+fn create_default_config(config_path: &Path) -> std::io::Result<()> {
+    if let Some(parent) = config_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let default_config = r#"# Corten Configuration File
+# AI Backend configuration
+[ollama]
+base_url = "http://ollama.akinus21.com"
+model = "minimax-m2.7:cloud"
+
+# File watcher configuration
+[watcher]
+enabled = true
+watch_dirs = ["~/Documents", "~/Downloads"]
+auto_tag_threshold = 0.85
+"#;
+    std::fs::write(config_path, default_config)
 }
 
 #[derive(Debug, Deserialize)]

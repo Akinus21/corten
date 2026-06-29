@@ -87,6 +87,6 @@ mod tests {
         let config = OllamaConfig::default();
         let client = OllamaClient::new(config);
         assert_eq!(client.base_url(), "http://ollama.akinus21.com");
-        assert_eq!(client.model(), "llama3.2");
+        assert_eq!(client.model(), "minimax-m2.7:cloud");
     }
 }
