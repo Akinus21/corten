@@ -41,7 +41,7 @@ fn main() {
             println!("               Usage: corten new-tag <name> <description>");
             println!("  edit-tag     Edit an existing tag's name and/or description");
             println!("               Usage: corten edit-tag <name> [new_name] [description]");
-println!("  files        Query files by boolean tag expression");
+            println!("  files        Query files by boolean tag expression");
             println!("               Usage: corten files \"<query>\"");
             println!("               Query operators: and, or, not");
             println!("               Examples: corten files \"work and important\"");
@@ -121,7 +121,7 @@ println!("  files        Query files by boolean tag expression");
                 }
             }
         }
-"files" => {
+        "files" => {
             let query = args.get(2).map(|s| s.as_str());
             match query {
                 Some(q) => {
@@ -142,7 +142,6 @@ println!("  files        Query files by boolean tag expression");
             tokio::runtime::Runtime::new()
                 .unwrap()
                 .block_on(commands::cmd_mcp(port));
-        }
         }
         _ => {
             println!("corten: unknown command '{}'. See 'corten help'.", cmd);
