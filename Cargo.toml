@@ -24,8 +24,7 @@ package = "fuser"
 version = "0.14"
 optional = true
 
-[features]
-fuse = ["dep:fuse"]
+
 
 [profile.release]
 opt-level = "z"
