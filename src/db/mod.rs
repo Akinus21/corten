@@ -1,0 +1,38 @@
+//! SQLite database layer
+//!
+//! # Module Structure
+//! - `schema` - Table creation SQL and schema initialization
+//! - `tags` - Tag CRUD operations
+//! - `files` - File registration and tag associations
+//! - `query` - Boolean tag query support
+
+pub mod files;
+pub mod query;
+pub mod schema;
+pub mod tags;
+
+use rusqlite::{Connection, Result};
+use std::path::PathBuf;
+
+pub use files::{get_all_file_tags, get_tags_for_file, tag_file};
+pub use query::query_files;
+pub use tags::{
+    create_tag, get_all_tags, get_tag_by_id, get_tag_by_name, update_tag,
+};
+
+/// Get the database file path
+pub fn get_db_path() -> PathBuf {
+    let mut path = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    path.push("corten");
+    std::fs::create_dir_all(&path).ok();
+    path.push("corten.db");
+    path
+}
+
+/// Initialize the database connection and create tables
+pub fn init_db() -> Result<Connection> {
+    let db_path = get_db_path();
+    let conn = Connection::open(&db_path)?;
+    schema::init_schema(&conn)?;
+    Ok(conn)
+}

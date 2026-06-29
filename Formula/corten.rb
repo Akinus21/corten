@@ -1,5 +1,5 @@
 class Corten < Formula
-  desc "Command-line utility"
+  desc "Rust-based file tagging system with FUSE virtual filesystem"
   homepage "https://forge.akinus21.com/akinus/corten"
   url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.15/corten"
   version "0.0.15"
@@ -14,7 +14,9 @@ class Corten < Formula
   end
 
   def install
-    bin.install "corten"
+    # Build with fuse feature - FUSE libraries must be available
+    system "cargo", "build", "--release", "--features", "fuse"
+    bin.install "target/release/corten"
   end
 
   test do

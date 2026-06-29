@@ -1,5 +1,4 @@
 use crate::db::{self, get_db_path};
-use crate::query;
 use crate::suggest;
 use std::path::Path;
 
@@ -103,20 +102,16 @@ pub fn cmd_unmount() {
 }
 
 pub fn cmd_daemon() {
-    println!("Starting daemon... (filewatcher and AI recommendations not yet implemented)");
-    println!("Daemon running. Press Ctrl+C to stop.");
-    loop {
-        std::thread::sleep(std::time::Duration::from_secs(60));
-    }
+    crate::watcher::start_watcher();
 }
 
 pub fn cmd_suggest(path: Option<&str>) {
     let target = path.map(|p| p.to_string()).unwrap_or_else(|| ".".to_string());
 
     if Path::new(&target).is_dir() {
-        suggest::suggest_for_directory(&target);
+        crate::suggest::suggest_for_directory(&target);
     } else {
-        suggest::suggest_tags_for_path(&target);
+        crate::suggest::suggest_tags_for_path(&target);
     }
 }
 
@@ -252,77 +247,32 @@ pub fn cmd_edit_tag(name_or_id: &str, new_name: &str, description: &str) {
     }
 }
 
-pub fn cmd_query(query_str: &str) {
-    if query_str.is_empty() {
-        eprintln!("Usage: corten query <tags>");
-        eprintln!("  Query files by tags. Tags are comma-separated.");
-        eprintln!("  Operators:");
-        eprintln!("    tag1,tag2      - Files with ALL tags (AND)");
-        eprintln!("    or:tag1,tag2   - Files with ANY tag (OR)");
-        eprintln!("    not:tag1       - Files WITHOUT this tag (NOT)");
-        eprintln!("  Examples:");
-        eprintln!("    corten query work,important");
-        eprintln!("    corten query or:work,personal");
-        eprintln!("    corten query work,not:archive");
-        std::process::exit(1);
-    }
-
-    match query::query_files(query_str) {
-        Ok(results) => {
-            if results.is_empty() {
-                println!("No files found matching query: {}", query_str);
-            } else {
-                println!("Found {} file(s):", results.len());
-                for result in &results {
-                    println!("  {} [{}]", result.file_path, result.tags.join(", "));
-                }
-            }
-        }
+pub fn cmd_files(query: &str) {
+    let conn = match db::init_db() {
+        Ok(c) => c,
         Err(e) => {
-            eprintln!("Error executing query: {}", e);
+            eprintln!("Error opening database: {}", e);
             std::process::exit(1);
         }
-    }
-}
+    };
 
-pub fn cmd_untagged() {
-    match query::query_untagged() {
+    match db::query_files(&conn, query) {
         Ok(files) => {
             if files.is_empty() {
-                println!("No tagged files found.");
+                println!("No files match the query.");
             } else {
-                println!("Found {} file(s) with no tags:", files.len());
-                for file in &files {
-                    println!("  {}", file);
+                for file in files {
+                    println!("{}", file);
                 }
             }
         }
         Err(e) => {
-            eprintln!("Error fetching untagged files: {}", e);
+            eprintln!("Error querying files: {}", e);
             std::process::exit(1);
         }
     }
 }
 
-pub fn cmd_stats() {
-    match query::query_stats() {
-        Ok(stats) => {
-            println!("Corten Statistics:");
-            println!("  Total unique files: {}", stats.total_files);
-            println!("  Total tags: {}", stats.total_tags);
-            println!();
-            println!("Tag usage:");
-            if stats.tag_stats.is_empty() {
-                println!("  (no tags)");
-            } else {
-                for stat in &stats.tag_stats {
-                    println!("  [{}] {} - {} ({} file(s))", stat.id, stat.name, stat.description, stat.file_count);
-                }
-            }
-        }
-        Err(e) => {
-            eprintln!("Error fetching statistics: {}", e);
-            std::process::exit(1);
-        }
-    }
+pub async fn cmd_mcp(port: u16) {
+    crate::mcp::server::start_server(port).await;
 }
