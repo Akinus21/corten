@@ -89,7 +89,7 @@ jobs:
           set -o pipefail
           case "${{ steps.detect.outputs.language }}" in
             rust)
-              cargo build --release 2>&1 | tee /tmp/build.log
+cargo build --release --features fuse 2>&1 | tee /tmp/build.log
               cargo test  --release 2>&1 | tee -a /tmp/build.log
               ;;
             go)
@@ -169,7 +169,7 @@ jobs:
 
             set +e
             case "${{ steps.detect.outputs.language }}" in
-              rust)   cargo build --release 2>&1 | tee /tmp/build.log; cargo test --release 2>&1 | tee -a /tmp/build.log ;;
+              rust)   cargo build --release --features fuse 2>&1 | tee /tmp/build.log; cargo test --release 2>&1 | tee -a /tmp/build.log ;;
               go)     go build ./... 2>&1 | tee /tmp/build.log; go test ./... 2>&1 | tee -a /tmp/build.log ;;
               node)   npm ci 2>&1 | tee /tmp/build.log; npm test 2>&1 | tee -a /tmp/build.log ;;
               python) pip install -e . -q 2>&1 | tee /tmp/build.log; python -m pytest 2>&1 | tee -a /tmp/build.log ;;

@@ -7,7 +7,7 @@ description = "Rust-based file tagging system with a FUSE virtual filesystem, se
 license = "MIT"
 
 [features]
-default = []
+default = ["fuse"]
 fuse = ["dep:fuse"]
 
 [dependencies]

@@ -13,8 +13,33 @@ class Corten < Formula
     sha256 cellar: :any_skip_relocation, arm64_linux:  "9c5f85ac1c2b0d70dc01896f8e40a2512f266dc7e9c5f94c2ec49a6cdcbc0455"
   end
 
+  depends_on "libfuse" => :linux
+
   def install
-    bin.install "corten"
+    # Build with fuse feature - FUSE libraries must be available
+    system "cargo", "build", "--release", "--features", "fuse"
+    bin.install "target/release/corten"
+
+    # Create config directory and default config
+    config_dir = etc/"corten"
+    config_dir.mkpath
+    config_file = config_dir/"config.toml"
+    if !config_file.exist?
+      config_file.write <<~TOML
+        # Watched directories - corten monitors these for file changes
+        watch_dirs = [
+            "~/Documents",
+            "~/Downloads"
+        ]
+
+        # AI Backend configuration
+        [ai]
+        # Ollama endpoint
+        base_url = "http://localhost:11434"
+        # Default model for auto-tagging suggestions
+        model = "ollama/minimax-m2.7:cloud"
+      TOML
+    end
   end
 
   test do

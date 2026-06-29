@@ -190,7 +190,7 @@ jobs:
           set -o pipefail
           case "${{ needs.detect.outputs.language }}" in
             rust)
-              cargo build --release 2>&1 | tee /tmp/build.log
+              cargo build --release --features fuse 2>&1 | tee /tmp/build.log
               cargo test  --release 2>&1 | tee -a /tmp/build.log
               ;;
             go)
@@ -270,7 +270,7 @@ jobs:
 
             set +e
             case "${{ needs.detect.outputs.language }}" in
-              rust)   cargo build --release 2>&1 | tee /tmp/build.log; cargo test --release 2>&1 | tee -a /tmp/build.log ;;
+              rust)   cargo build --release --features fuse 2>&1 | tee /tmp/build.log; cargo test --release 2>&1 | tee -a /tmp/build.log ;;
               go)     go build ./... 2>&1 | tee /tmp/build.log; go test ./... 2>&1 | tee -a /tmp/build.log ;;
               node)   npm ci 2>&1 | tee /tmp/build.log; npm test 2>&1 | tee -a /tmp/build.log ;;
               python) pip install -e . -q 2>&1 | tee /tmp/build.log; python -m pytest 2>&1 | tee -a /tmp/build.log ;;
@@ -392,7 +392,7 @@ jobs:
         run: |
           set -o pipefail
           case "${{ needs.detect.outputs.language }}" in
-            rust)   cargo build --release ;;
+            rust)   cargo build --release --features fuse ;;
             go)     mkdir -p dist && go build -o dist/ ./... ;;
             node)   npm ci && npm run build ;;
             python) pip install build -q && python -m build ;;
@@ -627,7 +627,7 @@ jobs:
           VERSION="$VERSION"
           case "${{ needs.detect.outputs.language }}" in
             rust)
-              cargo build --release --target x86_64-unknown-linux-gnu
+              cargo build --release --features fuse --target x86_64-unknown-linux-gnu
               SRC="target/x86_64-unknown-linux-gnu/release/$BIN"
               ;;
             go)
@@ -658,7 +658,7 @@ jobs:
           VERSION="$VERSION"
           case "${{ needs.detect.outputs.language }}" in
             rust)
-              cargo build --release --target aarch64-unknown-linux-gnu
+              cargo build --release --features fuse --target aarch64-unknown-linux-gnu
               SRC="target/aarch64-unknown-linux-gnu/release/$BIN"
               ;;
             go)
