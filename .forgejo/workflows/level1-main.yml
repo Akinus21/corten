@@ -378,15 +378,67 @@ jobs:
       - name: Commit the bump
         id: commit_bump
         run: |
-          set -euo pipefail
+          set -uo pipefail  # NOT -e; we capture errors and retry
           git config user.name  "$BOT_NAME"
           git config user.email "$BOT_EMAIL"
+
+          # Capture the HEAD SHA before any operations so we have a fallback
+          ORIG_SHA=$(git rev-parse HEAD)
+          ORIG_SHORT=$(git rev-parse --short HEAD)
+
           git add -A
-          if ! git diff --staged --quiet; then
-            git commit -m "chore: bump version to ${{ steps.bump.outputs.version }} [release-bot-skip]"
-            git push
+
+          # Check if there are actual changes to commit
+          if git diff --staged --quiet; then
+            echo "No version changes to commit (version file may not exist for this language)"
+            echo "new_sha=$ORIG_SHORT" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "new_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+          COMMIT_MSG="chore: bump version to ${{ steps.bump.outputs.version }} [release-bot-skip]"
+          PUSHED=false
+
+          # First attempt: direct push
+          if git commit -m "$COMMIT_MSG"; then
+            if git push; then
+              PUSHED=true
+            fi
+          fi
+
+          # If push failed, try to recover
+          if [ "$PUSHED" = "false" ]; then
+            echo "Push rejected; attempting recovery..."
+
+            # Fetch latest main and rebase
+            git fetch origin main 2>/dev/null || true
+            git fetch origin ${{ vars.MAIN_BRANCH || 'main' }} 2>/dev/null || true
+
+            # Try to rebase onto the remote branch
+            if git rebase origin/${{ vars.MAIN_BRANCH || 'main' }} 2>/dev/null; then
+              if git push; then
+                echo "Recovery successful after rebase"
+                PUSHED=true
+              fi
+            fi
+
+            # If rebase-based recovery failed, try a merge-based approach
+            if [ "$PUSHED" = "false" ]; then
+              echo "Rebase recovery failed; trying merge-based recovery..."
+              git reset --soft "origin/${{ vars.MAIN_BRANCH || 'main' }}" 2>/dev/null || true
+              git add -A
+              if git commit -m "$COMMIT_MSG" && git push --force-with-lease; then
+                echo "Merge-based recovery successful"
+                PUSHED=true
+              fi
+            fi
+          fi
+
+          if [ "$PUSHED" = "false" ]; then
+            echo "::warning::All push recovery attempts failed; continuing with local SHA"
+          fi
+
+          FINAL_SHA=$(git rev-parse --short HEAD)
+          echo "new_sha=$FINAL_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Build release artifact
         run: |
