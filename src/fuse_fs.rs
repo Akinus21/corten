@@ -28,8 +28,9 @@ fn clear_mount_point() {
     *mp = None;
 }
 
-fn timespec_now() -> SystemTime {
-    SystemTime::now()
+fn system_time_now() -> SystemTime {
+    SystemTime::UNIX_EPOCH
+}
 }
 
 pub struct CortenFs {
@@ -63,7 +64,7 @@ impl Filesystem for CortenFs {
         if parent == 1 {
             for (id, tag_name, _) in &tags {
                 if tag_name == &name_str {
-                    let ts = timespec_now();
+                    let ts = system_time_now();
                     let attr = FileAttr {
                         ino: (*id + 10) as u64,
                         size: 4096,
@@ -80,6 +81,7 @@ impl Filesystem for CortenFs {
                         gid: 0,
                         rdev: 0,
                         flags: 0,
+                        blksize: 512,
                     };
                     let ttl = Duration::from_secs(3600);
                     reply.entry(&ttl, &attr, 0);
@@ -92,7 +94,7 @@ impl Filesystem for CortenFs {
     }
 
     fn getattr(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyAttr) {
-        let ts = timespec_now();
+let ts = system_time_now();
         let ttl = Duration::from_secs(3600);
 
         if ino == 1 {
@@ -112,6 +114,7 @@ impl Filesystem for CortenFs {
                 gid: 0,
                 rdev: 0,
                 flags: 0,
+                blksize: 512,
             };
             reply.attr(&ttl, &attr);
             return;
@@ -140,6 +143,7 @@ impl Filesystem for CortenFs {
                     gid: 0,
                     rdev: 0,
                     flags: 0,
+                    blksize: 512,
                 };
                 reply.attr(&ttl, &attr);
                 return;
@@ -248,7 +252,7 @@ impl Filesystem for CortenFs {
         }
     }
 
-    fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
+fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
         if ino > 1100 {
             let file_tags = match db::get_all_file_tags(&self.db) {
                 Ok(fts) => fts,

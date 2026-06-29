@@ -1,8 +1,11 @@
+mod ai;
 mod commands;
 mod db;
+mod ingest;
 mod models;
-mod query;
+mod mcp;
 mod suggest;
+mod watcher;
 
 #[cfg(feature = "fuse")]
 mod fuse_fs;
@@ -38,11 +41,14 @@ fn main() {
             println!("               Usage: corten new-tag <name> <description>");
             println!("  edit-tag     Edit an existing tag's name and/or description");
             println!("               Usage: corten edit-tag <name> [new_name] [description]");
-            println!("  query        Query files by tags");
-            println!("               Usage: corten query <tags> (comma-separated)");
-            println!("               Supports: tag1,tag2 (AND), tag1 or:tag2 (OR), not:tag3 (NOT)");
-            println!("  untagged     List files with no tags");
-            println!("  stats        Show tagging statistics");
+println!("  files        Query files by boolean tag expression");
+            println!("               Usage: corten files \"<query>\"");
+            println!("               Query operators: and, or, not");
+            println!("               Examples: corten files \"work and important\"");
+            println!("                         corten files \"work or personal\"");
+            println!("                         corten files \"work and not archived\"");
+            println!("  mcp          Start the MCP server for external integrations");
+            println!("               Usage: corten mcp [port] (default: 3456)");
         }
         "init" => {
             commands::cmd_init();
@@ -115,15 +121,28 @@ fn main() {
                 }
             }
         }
-        "query" => {
-            let query_str = args.get(2).map(|s| s.as_str()).unwrap_or("");
-            commands::cmd_query(query_str);
+"files" => {
+            let query = args.get(2).map(|s| s.as_str());
+            match query {
+                Some(q) => {
+                    commands::cmd_files(q);
+                }
+                _ => {
+                    eprintln!("Usage: corten files \"<query>\"");
+                    eprintln!("Query operators: and, or, not");
+                    eprintln!("Examples: corten files \"work and important\"");
+                    eprintln!("          corten files \"work or personal\"");
+                    eprintln!("          corten files \"work and not archived\"");
+                    std::process::exit(1);
+                }
+            }
         }
-        "untagged" => {
-            commands::cmd_untagged();
+        "mcp" => {
+            let port = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(3456);
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(commands::cmd_mcp(port));
         }
-        "stats" => {
-            commands::cmd_stats();
         }
         _ => {
             println!("corten: unknown command '{}'. See 'corten help'.", cmd);
