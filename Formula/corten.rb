@@ -1,22 +1,20 @@
 class Corten < Formula
-  desc "Rust-based file tagging system with FUSE virtual filesystem"
+  desc "Command-line utility"
   homepage "https://forge.akinus21.com/akinus/corten"
-  url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.15/corten"
-  version "0.0.15"
-  sha256 "c5bd40f524fef464521b352764de5fa02ffa254f956e224b8c042ccb4796cba7"
+  url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.16/corten"
+  version "0.0.16"
+  sha256 "60c3e7300ae212afabefe661c1b85b09f9e9ad11f2e8963393634cd9f3556b97"
   license "MIT"
 
   bottle do
     rebuild 1
-    root_url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.15"
-    sha256 cellar: :any_skip_relocation, x86_64_linux: "e58ab28b96c89d619a53d5183bbaf91c06a5009734e26ee74eb6b02bb0a8a721"
-    sha256 cellar: :any_skip_relocation, arm64_linux:  "cfd5c19cce8e96f825db9074bd669de0125cb51e28659745aadd06d7862ebbfc"
+    root_url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.16"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: "b8fb79fa33261742a7e676def5c5c24e37d191d9fbd175afce947ab5a0e42db1"
+    sha256 cellar: :any_skip_relocation, arm64_linux:  "9c5f85ac1c2b0d70dc01896f8e40a2512f266dc7e9c5f94c2ec49a6cdcbc0455"
   end
 
   def install
-    # Build with fuse feature - FUSE libraries must be available
-    system "cargo", "build", "--release", "--features", "fuse"
-    bin.install "target/release/corten"
+    bin.install "corten"
   end
 
   test do
