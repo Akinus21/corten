@@ -1,6 +1,7 @@
 mod commands;
 mod db;
 mod models;
+mod suggest;
 
 #[cfg(feature = "fuse")]
 mod fuse_fs;
@@ -19,8 +20,14 @@ fn main() {
             println!("  help         Show this help message");
             println!("  init         Initialize the corten database");
             println!("  tags         List all tags");
+            #[cfg(feature = "fuse")]
             println!("  mount        Mount the tagged filesystem");
+            #[cfg(not(feature = "fuse"))]
+            println!("  mount        Mount the tagged filesystem (requires --features fuse)");
+            #[cfg(feature = "fuse")]
             println!("  unmount      Unmount the tagged filesystem");
+            #[cfg(not(feature = "fuse"))]
+            println!("  unmount      Unmount the tagged filesystem (requires --features fuse)");
             println!("  daemon       Start the daemon (filewatcher, AI recommendations)");
             println!("  suggest      Prompt corten for label suggestions");
             println!("               Usage: corten suggest [path]");
@@ -29,7 +36,7 @@ fn main() {
             println!("  new-tag      Create a new tag with description");
             println!("               Usage: corten new-tag <name> <description>");
             println!("  edit-tag     Edit an existing tag's name and/or description");
-            println!("               Usage: corten edit-tag <id> [name] [description]");
+            println!("               Usage: corten edit-tag <name> [new_name] [description]");
         }
         "init" => {
             commands::cmd_init();
@@ -37,11 +44,23 @@ fn main() {
         "tags" => {
             commands::cmd_tags();
         }
+        #[cfg(feature = "fuse")]
         "mount" => {
             commands::cmd_mount();
         }
+        #[cfg(not(feature = "fuse"))]
+        "mount" => {
+            eprintln!("FUSE support not enabled. Rebuild with --features fuse to enable mount/unmount.");
+            std::process::exit(1);
+        }
+        #[cfg(feature = "fuse")]
         "unmount" => {
             commands::cmd_unmount();
+        }
+        #[cfg(not(feature = "fuse"))]
+        "unmount" => {
+            eprintln!("FUSE support not enabled. Rebuild with --features fuse to enable mount/unmount.");
+            std::process::exit(1);
         }
         "daemon" => {
             commands::cmd_daemon();
@@ -77,15 +96,15 @@ fn main() {
             }
         }
         "edit-tag" => {
-            let id = args.get(2).map(|s| s.as_str());
-            let name = args.get(3).map(|s| s.as_str()).unwrap_or("");
+            let name_or_id = args.get(2).map(|s| s.as_str());
+            let new_name = args.get(3).map(|s| s.as_str()).unwrap_or("");
             let description = args.get(4).map(|s| s.as_str()).unwrap_or("");
-            match id {
-                Some(i) => {
-                    commands::cmd_edit_tag(i, name, description);
+            match name_or_id {
+                Some(n) => {
+                    commands::cmd_edit_tag(n, new_name, description);
                 }
                 _ => {
-                    eprintln!("Usage: corten edit-tag <id> [name] [description]");
+                    eprintln!("Usage: corten edit-tag <name> [new_name] [description]");
                     std::process::exit(1);
                 }
             }

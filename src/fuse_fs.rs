@@ -1,3 +1,5 @@
+#![cfg(feature = "fuse")]
+
 use crate::db;
 use fuser::{
     FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
