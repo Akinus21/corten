@@ -1,7 +1,7 @@
 #![cfg(feature = "fuse")]
 
 use crate::db;
-use fuser::{
+use fuse::{
     FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
 };
 use libc::ENOENT;
@@ -9,7 +9,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
-use time::Timespec;
+use std::time::{Duration, SystemTime};
 
 static MOUNT_POINT: once_cell::sync::Lazy<Mutex<Option<String>>> =
     once_cell::sync::Lazy::new(|| Mutex::new(None));
@@ -28,11 +28,8 @@ fn clear_mount_point() {
     *mp = None;
 }
 
-fn timespec_now() -> Timespec {
-    Timespec {
-        sec: 0,
-        nsec: 0,
-    }
+fn timespec_now() -> SystemTime {
+    SystemTime::now()
 }
 
 pub struct CortenFs {
@@ -71,6 +68,7 @@ impl Filesystem for CortenFs {
                         ino: (*id + 10) as u64,
                         size: 4096,
                         blocks: 1,
+                        blksize: 512,
                         atime: ts,
                         mtime: ts,
                         ctime: ts,
@@ -83,7 +81,7 @@ impl Filesystem for CortenFs {
                         rdev: 0,
                         flags: 0,
                     };
-                    let ttl = Timespec { sec: 3600, nsec: 0 };
+                    let ttl = Duration::from_secs(3600);
                     reply.entry(&ttl, &attr, 0);
                     return;
                 }
@@ -95,13 +93,14 @@ impl Filesystem for CortenFs {
 
     fn getattr(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyAttr) {
         let ts = timespec_now();
-        let ttl = Timespec { sec: 3600, nsec: 0 };
+        let ttl = Duration::from_secs(3600);
 
         if ino == 1 {
             let attr = FileAttr {
                 ino: 1,
                 size: 4096,
                 blocks: 1,
+                blksize: 512,
                 atime: ts,
                 mtime: ts,
                 ctime: ts,
@@ -129,6 +128,7 @@ impl Filesystem for CortenFs {
                     ino,
                     size: 4096,
                     blocks: 1,
+                    blksize: 512,
                     atime: ts,
                     mtime: ts,
                     ctime: ts,
@@ -240,7 +240,7 @@ impl Filesystem for CortenFs {
         reply.error(ENOENT);
     }
 
-    fn open(&mut self, _req: &fuse::Request, ino: u64, _flags: u32, reply: fuse::ReplyOpen) {
+    fn open(&mut self, _req: &fuse::Request, ino: u64, _flags: i32, reply: fuse::ReplyOpen) {
         if ino > 10 {
             reply.opened(0, 0);
         } else {
@@ -248,7 +248,7 @@ impl Filesystem for CortenFs {
         }
     }
 
-    fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, reply: ReplyData) {
+    fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
         if ino > 1100 {
             let file_tags = match db::get_all_file_tags(&self.db) {
                 Ok(fts) => fts,
