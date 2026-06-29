@@ -23,7 +23,7 @@ run *ARGS:
 
 # Build release
 release:
-    cargo build --release --features fuse
+    cargo build --release
 
 # Format code
 fmt:
