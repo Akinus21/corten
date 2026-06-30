@@ -734,7 +734,7 @@ jobs:
           VERSION="$VERSION"
           case "${{ needs.detect.outputs.language }}" in
             rust)
-              cargo build --release --features fuse --target aarch64-unknown-linux-gnu
+              cargo build --release --target aarch64-unknown-linux-gnu
               SRC="target/aarch64-unknown-linux-gnu/release/$BIN"
               ;;
             go)
