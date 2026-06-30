@@ -29,8 +29,7 @@ fn clear_mount_point() {
 }
 
 fn system_time_now() -> SystemTime {
-    SystemTime::UNIX_EPOCH
-}
+    SystemTime::now()
 }
 
 pub struct CortenFs {
