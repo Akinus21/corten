@@ -50,6 +50,14 @@ jobs:
         if: hashFiles('Cargo.toml') != ''
         uses: https://github.com/dtolnay/rust-toolchain@stable
 
+      - name: Install FUSE build dependencies (Linux)
+        if: steps.detect.outputs.language == 'rust' && runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=""; fi
+          $SUDO apt-get update -q
+          $SUDO apt-get install -y --no-install-recommends pkg-config libfuse3-dev libfuse-dev
+
       - name: Setup Go
         if: hashFiles('go.mod') != ''
         uses: https://github.com/actions/setup-go@v5
