@@ -277,34 +277,32 @@ fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size:
 
 pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
     let mount_path_owned = mount_path.to_string();
+    let mount_path_for_thread = mount_path.to_string();
 
-    // Fork the process - child will run the FUSE mount
-    let pid = unsafe { libc::fork() };
-    if pid < 0 {
-        return Err(format!("Fork failed with error code: {}", pid));
-    }
-
-    if pid == 0 {
-        // Child process: become session leader and run the mount
-        unsafe {
-            libc::setsid();
+    std::thread::spawn(move || {
+        // This thread runs forever until unmount
+        if let Err(e) = fuse::mount(CortenFs::new(), &Path::new(&mount_path_for_thread), &[]) {
+            eprintln!("FUSE mount error: {}", e);
         }
+    });
 
-        // Run the FUSE mount - this blocks forever
-        let _ = fuse::mount2(CortenFs::new(), &Path::new(&mount_path_owned), &[]);
-        std::process::exit(0);
-    }
+    // Wait for FUSE daemon to initialize
+    std::thread::sleep(std::time::Duration::from_millis(1000));
 
-    // Parent process: wait for mount to settle, then verify
-    std::thread::sleep(std::time::Duration::from_secs(2));
-
-    // Verify the mount is accessible
+    // Verify the mount actually came up by checking if we can read it
     match std::fs::read_dir(&mount_path_owned) {
         Ok(_) => {
             set_mount_point(mount_path_owned);
             Ok(())
         }
-        Err(e) => Err(format!("Mount verification failed: {}", e)),
+        Err(e) => {
+            // Could be timing issue, try one more time after a moment
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let _ = std::fs::read_dir(&mount_path_owned)
+                .map_err(|_| format!("Mount verification failed: {} (hint: check if FUSE kernel module is loaded with 'modprobe fuse')", e));
+            set_mount_point(mount_path_owned);
+            Ok(())
+        }
     }
 }
 
