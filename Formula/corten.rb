@@ -17,6 +17,28 @@ class Corten < Formula
     bin.install "corten"
   end
 
+  def group_exists?(group)
+    require "shellwords"
+    system("/usr/bin/getent", "group", Shellwords.escape(group), out: "/dev/null")
+  end
+
+  def post_install
+    # Create fuse group if it doesn't exist (needed for FUSE mounting)
+    system "/usr/sbin/groupadd", "-r", "fuse" unless group_exists?("fuse")
+
+    # Add user to fuse group for mounting permissions
+    system "/usr/sbin/usermod", "-aG", "fuse", ENV["USER"]
+
+    # Ensure user_allow_other is enabled in fuse.conf
+    fuse_conf = "/etc/fuse.conf"
+    if File.exist?(fuse_conf)
+      content = File.read(fuse_conf)
+      unless content.include?("user_allow_other")
+        File.write(fuse_conf, content.gsub(/^#?\s*user_allow_other.*$/, "user_allow_other"))
+      end
+    end
+  end
+
   test do
     assert_match version.to_s, shell_output("#{bin}/corten --version")
   end
