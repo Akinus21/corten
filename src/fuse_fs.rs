@@ -279,9 +279,22 @@ pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
     let mount_path_owned = mount_path.to_string();
     let mount_path_for_thread = mount_path.to_string();
 
+    // Check if mount point is already mounted and unmount it
+    if std::path::Path::new(mount_path).exists() {
+        let _ = Command::new("fusermount")
+            .args(["-u", mount_path])
+            .output();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    // Create mount point directory if it doesn't exist
+    std::fs::create_dir_all(mount_path)
+        .map_err(|e| format!("Failed to create mount point: {}", e))?;
+
     std::thread::spawn(move || {
         // This thread runs forever until unmount
-        if let Err(e) = fuse::mount(CortenFs::new(), &Path::new(&mount_path_for_thread), &[OsStr::new("allow_other")]) {
+        let options: Vec<&OsStr> = vec![std::ffi::OsStr::new("-o"), std::ffi::OsStr::new("allow_other")];
+        if let Err(e) = fuse::mount(CortenFs::new(), &Path::new(&mount_path_for_thread), &options) {
             eprintln!("FUSE mount error: {}", e);
         }
     });
