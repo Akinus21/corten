@@ -279,19 +279,24 @@ fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size:
 }
 
 pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
-    let options: Vec<&OsStr> = vec![];
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let mount_path_owned = mount_path.to_string();
 
     std::thread::spawn(move || {
-        if let Err(e) = fuse::mount(CortenFs::new(), &Path::new(&mount_path_owned), &options) {
-            eprintln!("FUSE mount error: {}", e);
-        }
+        let result = fuse::mount(CortenFs::new(), &Path::new(&mount_path_owned), &[])
+            .map_err(|e| format!("FUSE mount error: {}", e));
+        let _ = tx.send(result);
     });
 
-    std::thread::sleep(std::time::Duration::from_millis(500));
-
-    set_mount_point(mount_path.to_string());
-    Ok(())
+    // Wait for mount to complete or timeout
+    match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+        Ok(Ok(())) => {
+            set_mount_point(mount_path.to_string());
+            Ok(())
+        }
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err("Mount timed out or channel error".to_string()),
+    }
 }
 
 pub fn unmount_filesystem() -> Result<(), String> {
