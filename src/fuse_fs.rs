@@ -281,7 +281,7 @@ pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
 
     std::thread::spawn(move || {
         // This thread runs forever until unmount
-        if let Err(e) = fuse::mount(CortenFs::new(), &Path::new(&mount_path_for_thread), &[]) {
+        if let Err(e) = fuse::mount(CortenFs::new(), &Path::new(&mount_path_for_thread), &[OsStr::new("allow_other")]) {
             eprintln!("FUSE mount error: {}", e);
         }
     });
