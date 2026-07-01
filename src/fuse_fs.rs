@@ -80,7 +80,6 @@ impl Filesystem for CortenFs {
                         gid: 0,
                         rdev: 0,
                         flags: 0,
-                        blksize: 512,
                     };
                     let ttl = Duration::from_secs(3600);
                     reply.entry(&ttl, &attr, 0);
@@ -113,7 +112,6 @@ let ts = system_time_now();
                 gid: 0,
                 rdev: 0,
                 flags: 0,
-                blksize: 512,
             };
             reply.attr(&ttl, &attr);
             return;
@@ -142,7 +140,6 @@ let ts = system_time_now();
                     gid: 0,
                     rdev: 0,
                     flags: 0,
-                    blksize: 512,
                 };
                 reply.attr(&ttl, &attr);
                 return;
@@ -279,23 +276,35 @@ fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size:
 }
 
 pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
-    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let mount_path_owned = mount_path.to_string();
 
-    std::thread::spawn(move || {
-        let result = fuse::mount(CortenFs::new(), &Path::new(&mount_path_owned), &[])
-            .map_err(|e| format!("FUSE mount error: {}", e));
-        let _ = tx.send(result);
-    });
+    // Fork the process - child will run the FUSE mount
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(format!("Fork failed with error code: {}", pid));
+    }
 
-    // Wait for mount to complete or timeout
-    match rx.recv_timeout(std::time::Duration::from_secs(5)) {
-        Ok(Ok(())) => {
-            set_mount_point(mount_path.to_string());
+    if pid == 0 {
+        // Child process: become session leader and run the mount
+        unsafe {
+            libc::setsid();
+        }
+
+        // Run the FUSE mount - this blocks forever
+        let _ = fuse::mount2(CortenFs::new(), &Path::new(&mount_path_owned), &[]);
+        std::process::exit(0);
+    }
+
+    // Parent process: wait for mount to settle, then verify
+    std::thread::sleep(std::time::Duration::from_secs(2));
+
+    // Verify the mount is accessible
+    match std::fs::read_dir(&mount_path_owned) {
+        Ok(_) => {
+            set_mount_point(mount_path_owned);
             Ok(())
         }
-        Ok(Err(e)) => Err(e),
-        Err(_) => Err("Mount timed out or channel error".to_string()),
+        Err(e) => Err(format!("Mount verification failed: {}", e)),
     }
 }
 
