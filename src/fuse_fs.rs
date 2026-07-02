@@ -224,8 +224,9 @@ impl Filesystem for CortenFs {
             }
 
             // Iterate using actual indices for cookies
-            for (i, entry) in all_entries.iter().enumerate().skip(offset as usize) {
-                let _ = reply.add(entry.0, i as i64, entry.2, entry.3);
+            for idx in offset as usize..all_entries.len() {
+                let entry = &all_entries[idx];
+                let _ = reply.add(entry.0, idx as i64, entry.2, entry.3);
             }
             reply.ok();
         } else if ino > 10 {
@@ -272,8 +273,9 @@ impl Filesystem for CortenFs {
             }
 
             // Iterate using actual indices for cookies
-            for (i, entry) in all_entries.iter().enumerate().skip(offset as usize) {
-                let _ = reply.add(entry.0, i as i64, entry.2, entry.3.as_str());
+            for idx in offset as usize..all_entries.len() {
+                let entry = &all_entries[idx];
+                let _ = reply.add(entry.0, idx as i64, entry.2, entry.3.as_str());
             }
             reply.ok();
         } else {
