@@ -212,17 +212,20 @@ impl Filesystem for CortenFs {
 
             eprintln!("FUSE readdir: root dir tags_count={}", tags.len());
 
+            // Build entries with ACTUAL position as cookie
             let entries: Vec<(u64, i64, FileType, &str)> = vec![
-                (1, 0, FileType::Directory, "."),
-                (1, 1, FileType::Directory, ".."),
+                (1, 0, FileType::Directory, "."),       // cookie 0
+                (1, 1, FileType::Directory, ".."),       // cookie 1
             ];
             let mut all_entries: Vec<(u64, i64, FileType, &str)> = entries;
-            for (i, (id, tag_name, _)) in tags.iter().enumerate() {
-                all_entries.push((*id as u64 + 10, (i + 2) as i64, FileType::Directory, tag_name.as_str()));
+            for (id, tag_name, _) in &tags {
+                // Use actual position in all_entries as cookie (2, 3, 4...)
+                all_entries.push((*id as u64 + 10, all_entries.len() as i64, FileType::Directory, tag_name.as_str()));
             }
 
-            for entry in all_entries.iter().skip(offset as usize) {
-                let _ = reply.add(entry.0, entry.1, entry.2, entry.3);
+            // Iterate using actual indices for cookies
+            for (i, entry) in all_entries.iter().enumerate().skip(offset as usize) {
+                let _ = reply.add(entry.0, i as i64, entry.2, entry.3);
             }
             reply.ok();
         } else if ino > 10 {
@@ -249,29 +252,28 @@ impl Filesystem for CortenFs {
             // Formula: base_file_ino = 10000 + (tag_id * 1000), file_ino = base_file_ino + file_index + 2
             let base_file_ino: u64 = 10000 + ((ino - 10) as u64 * 1000);
 
+            // Build entries with ACTUAL position as cookie
             let entries: Vec<(u64, i64, FileType, String)> = vec![
-                (ino, 0, FileType::Directory, ".".to_string()),
-                (1, 1, FileType::Directory, "..".to_string()),
+                (ino, 0, FileType::Directory, ".".to_string()),   // cookie 0
+                (1, 1, FileType::Directory, "..".to_string()),    // cookie 1
             ];
 
             let mut all_entries: Vec<(u64, i64, FileType, String)> = entries;
-            let mut file_index = 0usize;
             for (file_path, _, ft_tag_name, _) in &file_tags {
                 if *ft_tag_name == tag_name {
-                    let file_ino = base_file_ino + (file_index as u64) + 2;
+                    let file_ino = base_file_ino + (all_entries.len() as u64) - 2 + 2;
                     let file_name = std::path::Path::new(file_path)
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| file_path.clone());
                     self.inode_to_path.insert(file_ino, file_path.clone());
-                    all_entries.push((file_ino, (file_index as i64) + 2, FileType::Symlink, file_name));
-                    file_index += 1;
+                    all_entries.push((file_ino, all_entries.len() as i64, FileType::Symlink, file_name));
                 }
             }
 
-            // Track how many entries we actually return to update high water mark
-            for entry in all_entries.iter().skip(offset as usize) {
-                let _ = reply.add(entry.0, entry.1, entry.2, entry.3.as_str());
+            // Iterate using actual indices for cookies
+            for (i, entry) in all_entries.iter().enumerate().skip(offset as usize) {
+                let _ = reply.add(entry.0, i as i64, entry.2, entry.3.as_str());
             }
             reply.ok();
         } else {
