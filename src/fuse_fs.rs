@@ -5,6 +5,7 @@ use fuse::{
     FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
 };
 use libc::ENOENT;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
@@ -64,12 +65,16 @@ fn check_fuse_config() -> Result<(), String> {
 
 pub struct CortenFs {
     db: rusqlite::Connection,
+    inode_to_path: HashMap<u64, String>,
 }
 
 impl CortenFs {
     pub fn new() -> Self {
         let db = db::init_db().expect("Failed to open database");
-        Self { db }
+        Self {
+            db,
+            inode_to_path: HashMap::new(),
+        }
     }
 }
 
@@ -122,10 +127,13 @@ impl Filesystem for CortenFs {
     }
 
     fn getattr(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyAttr) {
-let ts = system_time_now();
+        let ts = system_time_now();
         let ttl = Duration::from_secs(3600);
 
         if ino == 1 {
+            let tag_count = db::get_all_tags(&self.db)
+                .map(|t| t.len())
+                .unwrap_or(0) as u32;
             let attr = FileAttr {
                 ino: 1,
                 size: 4096,
@@ -137,7 +145,7 @@ let ts = system_time_now();
                 crtime: ts,
                 kind: FileType::Directory,
                 perm: 0o755,
-                nlink: 2,
+                nlink: 2 + tag_count,
                 uid: 0,
                 gid: 0,
                 rdev: 0,
@@ -222,21 +230,27 @@ let ts = system_time_now();
                 }
             };
 
+            // Build inode_to_path mapping for files in this tag
+            // Formula: base_file_ino = 10000 + (tag_id * 1000), file_ino = base_file_ino + file_index + 2
+            let base_file_ino: u64 = 10000 + ((ino - 10) as u64 * 1000);
+
             let entries: Vec<(u64, i64, FileType, String)> = vec![
                 (ino, 0, FileType::Directory, ".".to_string()),
                 (1, 1, FileType::Directory, "..".to_string()),
             ];
 
             let mut all_entries: Vec<(u64, i64, FileType, String)> = entries;
-            let mut idx = 2i64;
+            let mut file_index = 0usize;
             for (file_path, _, ft_tag_name, _) in &file_tags {
                 if *ft_tag_name == tag_name {
+                    let file_ino = base_file_ino + (file_index as u64) + 2;
                     let file_name = std::path::Path::new(file_path)
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| file_path.clone());
-                    all_entries.push((ino + 1000 + idx as u64, idx, FileType::Symlink, file_name));
-                    idx += 1;
+                    self.inode_to_path.insert(file_ino, file_path.clone());
+                    all_entries.push((file_ino, (file_index as i64) + 2, FileType::Symlink, file_name));
+                    file_index += 1;
                 }
             }
 
@@ -250,56 +264,30 @@ let ts = system_time_now();
     }
 
     fn readlink(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyData) {
-        if ino > 1100 {
-            let file_tags = match db::get_all_file_tags(&self.db) {
-                Ok(fts) => fts,
-                Err(_) => {
-                    reply.error(ENOENT);
-                    return;
-                }
-            };
-
-            for (file_path, _, _, _) in &file_tags {
-                let base_ino = 1100 + file_path.len() as u64;
-                if ino >= base_ino && ino < base_ino + 100 {
-                    reply.data(file_path.as_bytes());
-                    return;
-                }
-            }
+        if let Some(path) = self.inode_to_path.get(&ino) {
+            reply.data(path.as_bytes());
+            return;
         }
         reply.error(ENOENT);
     }
 
     fn open(&mut self, _req: &fuse::Request, ino: u64, _flags: i32, reply: fuse::ReplyOpen) {
-        if ino > 10 {
+        if self.inode_to_path.contains_key(&ino) || ino == 1 || ino > 10 {
             reply.opened(0, 0);
         } else {
             reply.error(ENOENT);
         }
     }
 
-fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
-        if ino > 1100 {
-            let file_tags = match db::get_all_file_tags(&self.db) {
-                Ok(fts) => fts,
-                Err(_) => {
-                    reply.error(ENOENT);
-                    return;
-                }
-            };
-
-            for (file_path, _, _, _) in &file_tags {
-                let base_ino = 1100 + file_path.len() as u64;
-                if ino >= base_ino && ino < base_ino + 100 {
-                    let content = file_path.as_bytes();
-                    if offset as usize >= content.len() {
-                        reply.data(&[]);
-                    } else {
-                        reply.data(&content[offset as usize..]);
-                    }
-                    return;
-                }
+    fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
+        if let Some(path) = self.inode_to_path.get(&ino) {
+            let content = path.as_bytes();
+            if offset as usize >= content.len() {
+                reply.data(&[]);
+            } else {
+                reply.data(&content[offset as usize..]);
             }
+            return;
         }
         reply.error(ENOENT);
     }
