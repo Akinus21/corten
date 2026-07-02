@@ -1,16 +1,16 @@
 class Corten < Formula
   desc "Command-line utility"
   homepage "https://forge.akinus21.com/akinus/corten"
-  url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.32/corten"
-  version "0.0.32"
-  sha256 "9478ef79fad0b9427cfafae6eca743f179b8ced49aea0a32e80c2335a07c5763"
+  url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.33/corten"
+  version "0.0.33"
+  sha256 "634da246c44201a30a5fb2b2ace22cc23a05ffa417781a6a8c0d8c6b393ffeff"
   license "MIT"
 
   bottle do
     rebuild 1
-    root_url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.32"
-    sha256 cellar: :any_skip_relocation, x86_64_linux: "55f175d893dd10e541da7ea5db7aa5ce812186b344d520d0a3d82aee40991b91"
-    sha256 cellar: :any_skip_relocation, arm64_linux:  "0f4f4ea461f76b71790fed5d1fa84356dcd799ac69adc15d2e6cd5402668d997"
+    root_url "https://forge.akinus21.com/akinus/corten/releases/download/v0.0.33"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: "ca04952528da6323f84d6a2728f0e097e25470e44eaff2948185fd9d1711ec6b"
+    sha256 cellar: :any_skip_relocation, arm64_linux:  "7084352cd7c24b8337be25eb53a1634b788124d60bbf23d96aa3bee4b1af2a15"
   end
 
   def install
