@@ -232,9 +232,13 @@ impl Filesystem for CortenFs {
             }
 
             // Iterate using actual indices for cookies
+            // Check reply.add() return value - false means buffer full, stop adding
             for idx in offset as usize..all_entries.len() {
                 let entry = &all_entries[idx];
-                let _ = reply.add(entry.0, idx as i64, entry.2, entry.3);
+                if !reply.add(entry.0, idx as i64, entry.2, entry.3) {
+                    eprintln!("DEBUG readdir: buffer full at idx={}, stopping", idx);
+                    break;
+                }
             }
             if offset as usize >= all_entries.len() {
                 eprintln!("DEBUG readdir: offset {} >= len {}, returning EOF", offset, all_entries.len());
@@ -283,10 +287,25 @@ impl Filesystem for CortenFs {
                 }
             }
 
+            // DEBUG: detailed output before iteration
+            eprintln!("DEBUG readdir tag: ino={}, tag_name={}, all_entries.len()={}, offset={}, will_return_count={}",
+                ino, tag_name, all_entries.len(), offset, all_entries.len().saturating_sub(offset as usize));
+            for (i, e) in all_entries.iter().enumerate() {
+                eprintln!("DEBUG readdir tag entry[{}]: ino={}, cookie={}, type={:?}, name={}",
+                    i, e.0, e.1, e.2, e.3);
+            }
+
             // Iterate using actual indices for cookies
+            // Check reply.add() return value - false means buffer full, stop adding
             for idx in offset as usize..all_entries.len() {
                 let entry = &all_entries[idx];
-                let _ = reply.add(entry.0, idx as i64, entry.2, entry.3.as_str());
+                if !reply.add(entry.0, idx as i64, entry.2, entry.3.as_str()) {
+                    eprintln!("DEBUG readdir: buffer full at idx={}, stopping", idx);
+                    break;
+                }
+            }
+            if offset as usize >= all_entries.len() {
+                eprintln!("DEBUG readdir tag: offset {} >= len {}, returning EOF (0 entries)", offset, all_entries.len());
             }
             reply.ok();
         } else {
