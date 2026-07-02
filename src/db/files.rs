@@ -39,3 +39,205 @@ pub fn get_all_file_tags(conn: &Connection) -> Result<Vec<(String, i64, String, 
         .collect::<Result<Vec<_>>>()?;
     Ok(file_tags)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::schema::{CREATE_TAGS_TABLE, CREATE_FILE_TAGS_TABLE};
+    use crate::db::tags::create_tag;
+
+    // Helper to create an in-memory DB with schema
+    fn create_test_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute(CREATE_TAGS_TABLE, []).unwrap();
+        conn.execute(CREATE_FILE_TAGS_TABLE, []).unwrap();
+        conn
+    }
+
+    // ============================================================
+    // TAG_FILE TESTS
+    // ============================================================
+
+    #[test]
+    fn test_tag_file_success() {
+        let conn = create_test_db();
+        let tag_id = create_tag(&conn, "work", "Work related").unwrap();
+
+        tag_file(&conn, "/path/to/file.txt", tag_id).unwrap();
+
+        // Verify the association exists
+        let mut stmt = conn.prepare(
+            "SELECT file_path, tag_id FROM file_tags WHERE file_path = ?1"
+        ).unwrap();
+        let (file_path, retrieved_tag_id): (String, i64) = stmt.query_row(
+            ["/path/to/file.txt"],
+            |row| Ok((row.get(0)?, row.get(1)?))
+        ).unwrap();
+
+        assert_eq!(file_path, "/path/to/file.txt");
+        assert_eq!(retrieved_tag_id, tag_id);
+    }
+
+    #[test]
+    fn test_tag_file_duplicate_association() {
+        let conn = create_test_db();
+        let tag_id = create_tag(&conn, "work", "Work related").unwrap();
+
+        // Tag the same file twice
+        tag_file(&conn, "/path/to/file.txt", tag_id).unwrap();
+        tag_file(&conn, "/path/to/file.txt", tag_id).unwrap();
+
+        // Should still only have one association
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
+            ["/path/to/file.txt", &tag_id.to_string()],
+            |row| row.get(0)
+        ).unwrap();
+
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn test_tag_file_multiple_tags() {
+        let conn = create_test_db();
+        let tag1 = create_tag(&conn, "work", "Work").unwrap();
+        let tag2 = create_tag(&conn, "important", "Important").unwrap();
+
+        tag_file(&conn, "/path/to/file.txt", tag1).unwrap();
+        tag_file(&conn, "/path/to/file.txt", tag2).unwrap();
+
+        let tags = get_tags_for_file(&conn, "/path/to/file.txt").unwrap();
+        assert_eq!(tags.len(), 2);
+    }
+
+    #[test]
+    fn test_tag_file_multiple_files_same_tag() {
+        let conn = create_test_db();
+        let tag_id = create_tag(&conn, "work", "Work").unwrap();
+
+        tag_file(&conn, "/path/file1.txt", tag_id).unwrap();
+        tag_file(&conn, "/path/file2.txt", tag_id).unwrap();
+
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM file_tags WHERE tag_id = ?1",
+            [&tag_id.to_string()],
+            |row| row.get(0)
+        ).unwrap();
+
+        assert_eq!(count, 2);
+    }
+
+    // ============================================================
+    // GET_TAGS_FOR_FILE TESTS
+    // ============================================================
+
+    #[test]
+    fn test_get_tags_for_file_with_tags() {
+        let conn = create_test_db();
+        let tag1 = create_tag(&conn, "work", "Work").unwrap();
+        let tag2 = create_tag(&conn, "important", "Important").unwrap();
+
+        tag_file(&conn, "/path/to/file.txt", tag1).unwrap();
+        tag_file(&conn, "/path/to/file.txt", tag2).unwrap();
+
+        let tags = get_tags_for_file(&conn, "/path/to/file.txt").unwrap();
+
+        assert_eq!(tags.len(), 2);
+        // Should be ordered by name
+        assert_eq!(tags[0].1, "important");
+        assert_eq!(tags[1].1, "work");
+    }
+
+    #[test]
+    fn test_get_tags_for_file_no_tags() {
+        let conn = create_test_db();
+        create_tag(&conn, "work", "Work").unwrap();
+
+        let tags = get_tags_for_file(&conn, "/path/to/file.txt").unwrap();
+
+        assert!(tags.is_empty());
+    }
+
+    #[test]
+    fn test_get_tags_for_file_not_in_db() {
+        let conn = create_test_db();
+
+        let tags = get_tags_for_file(&conn, "/nonexistent/file.txt").unwrap();
+
+        assert!(tags.is_empty());
+    }
+
+    #[test]
+    fn test_get_tags_for_file_special_characters_in_path() {
+        let conn = create_test_db();
+        let tag_id = create_tag(&conn, "work", "Work").unwrap();
+
+        tag_file(&conn, "/path/with spaces/file.txt", tag_id).unwrap();
+
+        let tags = get_tags_for_file(&conn, "/path/with spaces/file.txt").unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].1, "work");
+    }
+
+    // ============================================================
+    // GET_ALL_FILE_TAGS TESTS
+    // ============================================================
+
+    #[test]
+    fn test_get_all_file_tags_empty() {
+        let conn = create_test_db();
+
+        let file_tags = get_all_file_tags(&conn).unwrap();
+
+        assert!(file_tags.is_empty());
+    }
+
+    #[test]
+    fn test_get_all_file_tags_single_file_multiple_tags() {
+        let conn = create_test_db();
+        let tag1 = create_tag(&conn, "work", "Work").unwrap();
+        let tag2 = create_tag(&conn, "important", "Important").unwrap();
+
+        tag_file(&conn, "/path/to/file.txt", tag1).unwrap();
+        tag_file(&conn, "/path/to/file.txt", tag2).unwrap();
+
+        let file_tags = get_all_file_tags(&conn).unwrap();
+
+        assert_eq!(file_tags.len(), 2);
+        // Should be ordered by file_path, then tag name
+        assert_eq!(file_tags[0].0, "/path/to/file.txt");
+        assert_eq!(file_tags[1].0, "/path/to/file.txt");
+    }
+
+    #[test]
+    fn test_get_all_file_tags_multiple_files() {
+        let conn = create_test_db();
+        let tag1 = create_tag(&conn, "work", "Work").unwrap();
+        let tag2 = create_tag(&conn, "personal", "Personal").unwrap();
+
+        tag_file(&conn, "/path/file1.txt", tag1).unwrap();
+        tag_file(&conn, "/path/file2.txt", tag2).unwrap();
+
+        let file_tags = get_all_file_tags(&conn).unwrap();
+
+        assert_eq!(file_tags.len(), 2);
+        // Ordered by file_path
+        assert!(file_tags[0].0.contains("file1"));
+        assert!(file_tags[1].0.contains("file2"));
+    }
+
+    #[test]
+    fn test_get_all_file_tags_correct_data() {
+        let conn = create_test_db();
+        let tag_id = create_tag(&conn, "work", "Work related").unwrap();
+
+        tag_file(&conn, "/test/file.txt", tag_id).unwrap();
+
+        let file_tags = get_all_file_tags(&conn).unwrap();
+
+        assert_eq!(file_tags.len(), 1);
+        assert_eq!(file_tags[0].0, "/test/file.txt");
+        assert_eq!(file_tags[0].2, "work");
+        assert_eq!(file_tags[0].3, "Work related");
+    }
+}
