@@ -85,7 +85,14 @@ impl Default for CortenFs {
 }
 
 impl Filesystem for CortenFs {
+    fn init(&mut self, _req: &fuse::Request, _config: &mut fuse::KernelConfig) -> Result<(), i32> {
+        eprintln!("FUSE init called");
+        // FUSE3 requires init for proper handshake
+        Ok(())
+    }
+
     fn lookup(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, reply: ReplyEntry) {
+        eprintln!("FUSE lookup: parent={}, name={}", parent, name.to_string_lossy());
         let name_str = name.to_string_lossy();
         let tags = match db::get_all_tags(&self.db) {
             Ok(t) => t,
@@ -127,6 +134,7 @@ impl Filesystem for CortenFs {
     }
 
     fn getattr(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyAttr) {
+        eprintln!("FUSE getattr: ino={}", ino);
         let ts = system_time_now();
         let ttl = Duration::from_secs(3600);
 
@@ -188,6 +196,7 @@ impl Filesystem for CortenFs {
     }
 
     fn readdir(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, mut reply: ReplyDirectory) {
+        eprintln!("FUSE readdir: ino={}, offset={}", ino, offset);
         if ino == 1 {
             let tags = match db::get_all_tags(&self.db) {
                 Ok(t) => t,
@@ -280,6 +289,9 @@ impl Filesystem for CortenFs {
     }
 
     fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
+        eprintln!("FUSE read: ino={}, offset={}", ino, offset);
+
+        // First check if it's a file inode
         if let Some(path) = self.inode_to_path.get(&ino) {
             let content = path.as_bytes();
             if offset as usize >= content.len() {
@@ -289,7 +301,10 @@ impl Filesystem for CortenFs {
             }
             return;
         }
-        reply.error(ENOENT);
+
+        // For tag directories (ino > 10), return empty data or a placeholder
+        // Tag directories don't have readable content - they are accessed via readdir
+        reply.data(&[])
     }
 }
 
@@ -308,7 +323,11 @@ pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
 
     // Block here until unmounted — do NOT spawn a thread.
     // When this returns, the mount is gone.
-    fuse::mount2(CortenFs::new(), &Path::new(mount_path), &[fuse::MountOption::AutoUnmount])
+    eprintln!("About to call mount2...");
+    fuse::mount2(CortenFs::new(), &Path::new(mount_path), &[
+        fuse::MountOption::AutoUnmount,
+        fuse::MountOption::AllowOther,
+    ])
         .map_err(|e| format!("FUSE mount error: {}", e))?;
 
     clear_mount_point();
