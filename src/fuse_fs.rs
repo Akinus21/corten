@@ -346,7 +346,7 @@ pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
 
     std::thread::spawn(move || {
         // This thread runs forever until unmount
-        let options: Vec<&OsStr> = vec![std::ffi::OsStr::new("allow_other")];
+        let options: Vec<&OsStr> = vec![std::ffi::OsStr::new("-o"), std::ffi::OsStr::new("allow_other")];
         if let Err(e) = fuse::mount(CortenFs::new(), &Path::new(&mount_path_for_thread), &options) {
             eprintln!("FUSE mount error: {}", e);
         }
