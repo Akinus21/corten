@@ -88,6 +88,7 @@ pub fn build_tag_suggestion_prompt(
 }
 
 /// Format existing tags as a list of (name, description) pairs for inspection.
+#[cfg(test)]
 pub fn format_tags_for_display(tags: &[(i64, String, String)]) -> String {
     if tags.is_empty() {
         return "No tags defined".to_string();

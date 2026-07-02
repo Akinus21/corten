@@ -60,11 +60,13 @@ impl OllamaClient {
     }
 
     /// Get the base URL configured for this client.
+    #[cfg(test)]
     pub fn base_url(&self) -> &str {
         &self.config.base_url
     }
 
     /// Get the model name configured for this client.
+    #[cfg(test)]
     pub fn model(&self) -> &str {
         &self.config.model
     }

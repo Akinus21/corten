@@ -1,4 +1,5 @@
 use std::path::Path;
+#[cfg(test)]
 use tempfile::TempDir;
 
 // Re-export extractors for convenience

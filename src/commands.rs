@@ -1,5 +1,4 @@
 use crate::db::{self, get_db_path};
-use crate::suggest;
 use std::path::Path;
 
 #[cfg(feature = "fuse")]

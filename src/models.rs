@@ -8,6 +8,7 @@ pub struct Tag {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct FileTag {
     pub id: i64,
     pub file_path: String,

@@ -14,10 +14,11 @@ pub mod tags;
 use rusqlite::{Connection, Result};
 use std::path::PathBuf;
 
+#[allow(unused_imports)]
 pub use files::{get_all_file_tags, get_tags_for_file, tag_file};
 pub use query::query_files;
 pub use tags::{
-    create_tag, get_all_tags, get_tag_by_id, get_tag_by_name, update_tag,
+    create_tag, get_all_tags, get_tag_by_name, update_tag,
 };
 
 /// Get the database file path

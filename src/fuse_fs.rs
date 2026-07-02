@@ -34,6 +34,7 @@ fn system_time_now() -> SystemTime {
 
 /// Parse FUSE config content and validate it contains 'user_allow_other'.
 /// Returns Ok(()) if the option is found (uncommented), Err with description otherwise.
+#[allow(dead_code)]
 pub fn parse_fuse_config_content(content: &str) -> Result<(), String> {
     for line in content.lines() {
         let trimmed = line.trim();
@@ -46,7 +47,10 @@ pub fn parse_fuse_config_content(content: &str) -> Result<(), String> {
     )
 }
 
+#[cfg(test)]
+#[allow(dead_code)]
 fn check_fuse_config() -> Result<(), String> {
+    #[allow(dead_code)]
     let config_path = Path::new("/etc/fuse.conf");
     if !config_path.exists() {
         return Err("FUSE config not found at /etc/fuse.conf. Please install FUSE and ensure /etc/fuse.conf exists.".to_string());
@@ -195,7 +199,7 @@ let ts = system_time_now();
             }
 
             for entry in all_entries.iter().skip(offset as usize) {
-                reply.add(entry.0, entry.1, entry.2, entry.3);
+                let _ = reply.add(entry.0, entry.1, entry.2, entry.3);
             }
             reply.ok();
         } else if ino > 10 {
@@ -237,7 +241,7 @@ let ts = system_time_now();
             }
 
             for entry in all_entries.iter().skip(offset as usize) {
-                reply.add(entry.0, entry.1, entry.2, entry.3.as_str());
+                let _ = reply.add(entry.0, entry.1, entry.2, entry.3.as_str());
             }
             reply.ok();
         } else {
@@ -316,11 +320,7 @@ pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
 
     // Block here until unmounted — do NOT spawn a thread.
     // When this returns, the mount is gone.
-    let options: Vec<&OsStr> = vec![
-        OsStr::new("-o"),
-        OsStr::new("auto_unmount"),
-    ];
-    fuse::mount(CortenFs::new(), &Path::new(mount_path), &options)
+    fuse::mount2(CortenFs::new(), &Path::new(mount_path), &[fuse::MountOption::AutoUnmount])
         .map_err(|e| format!("FUSE mount error: {}", e))?;
 
     clear_mount_point();

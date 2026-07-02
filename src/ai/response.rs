@@ -2,6 +2,7 @@ use serde::{Deserialize, Deserializer};
 
 /// Response from the Ollama chat completion API.
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
 pub struct OllamaResponse {
     pub model: String,
     pub created_at: String,

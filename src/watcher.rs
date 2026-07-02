@@ -13,6 +13,7 @@ use crate::suggest;
 
 /// Configuration for the file watcher daemon.
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct WatcherConfig {
     pub enabled: bool,
     pub watch_dirs: Vec<PathBuf>,

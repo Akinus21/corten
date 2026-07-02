@@ -35,6 +35,7 @@ pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str)
 }
 
 /// Get a tag by its ID
+#[cfg(test)]
 pub fn get_tag_by_id(conn: &Connection, tag_id: i64) -> Result<Option<(i64, String, String)>> {
     let mut stmt = conn.prepare("SELECT id, name, description FROM tags WHERE id = ?1")?;
     let mut rows = stmt.query([tag_id])?;

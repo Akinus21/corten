@@ -30,7 +30,3 @@ pub mod config;
 pub mod prompt;
 pub mod response;
 pub mod suggest;
-
-pub use client::OllamaClient;
-pub use config::OllamaConfig;
-pub use suggest::{get_suggestions_for_directory, get_suggestions_for_file, Suggestion};
