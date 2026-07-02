@@ -223,10 +223,21 @@ impl Filesystem for CortenFs {
                 all_entries.push((*id as u64 + 10, all_entries.len() as i64, FileType::Directory, tag_name.as_str()));
             }
 
+            // DEBUG: detailed output before iteration
+            eprintln!("DEBUG readdir: all_entries.len()={}, offset={}, will_return_count={}",
+                all_entries.len(), offset, all_entries.len().saturating_sub(offset as usize));
+            for (i, e) in all_entries.iter().enumerate() {
+                eprintln!("DEBUG readdir entry[{}]: ino={}, cookie={}, type={:?}, name={}",
+                    i, e.0, e.1, e.2, e.3);
+            }
+
             // Iterate using actual indices for cookies
             for idx in offset as usize..all_entries.len() {
                 let entry = &all_entries[idx];
                 let _ = reply.add(entry.0, idx as i64, entry.2, entry.3);
+            }
+            if offset as usize >= all_entries.len() {
+                eprintln!("DEBUG readdir: offset {} >= len {}, returning EOF", offset, all_entries.len());
             }
             reply.ok();
         } else if ino > 10 {
