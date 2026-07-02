@@ -199,3 +199,511 @@ pub fn query_files(conn: &Connection, query: &str) -> Result<Vec<String>, String
 
     Ok(files)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::schema::{CREATE_TAGS_TABLE, CREATE_FILE_TAGS_TABLE};
+
+    // Helper to create an in-memory DB with schema for testing to_sql
+    fn create_test_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute(CREATE_TAGS_TABLE, []).unwrap();
+        conn.execute(CREATE_FILE_TAGS_TABLE, []).unwrap();
+        // Insert test tags
+        conn.execute("INSERT INTO tags (name, description) VALUES ('work', '')", []).unwrap();
+        conn.execute("INSERT INTO tags (name, description) VALUES ('important', '')", []).unwrap();
+        conn.execute("INSERT INTO tags (name, description) VALUES ('archived', '')", []).unwrap();
+        conn.execute("INSERT INTO tags (name, description) VALUES ('personal', '')", []).unwrap();
+        conn
+    }
+
+    // ============================================================
+    // TOKENIZE TESTS
+    // ============================================================
+
+    #[test]
+    fn test_tokenize_basic() {
+        let tokens = QueryExpr::tokenize("work and important");
+        assert_eq!(tokens, vec!["work", "AND", "important"]);
+    }
+
+    #[test]
+    fn test_tokenize_empty_string() {
+        let tokens = QueryExpr::tokenize("");
+        assert!(tokens.is_empty());
+    }
+
+    #[test]
+    fn test_tokenize_single_tag() {
+        let tokens = QueryExpr::tokenize("work");
+        assert_eq!(tokens, vec!["work"]);
+    }
+
+    #[test]
+    fn test_tokenize_with_whitespace() {
+        let tokens = QueryExpr::tokenize("  work   and   important  ");
+        assert_eq!(tokens, vec!["work", "AND", "important"]);
+    }
+
+    #[test]
+    fn test_tokenize_with_tabs_and_newlines() {
+        let tokens = QueryExpr::tokenize("work\tand\nimportant");
+        assert_eq!(tokens, vec!["work", "AND", "important"]);
+    }
+
+    #[test]
+    fn test_tokenize_parentheses() {
+        let tokens = QueryExpr::tokenize("(work and important)");
+        assert_eq!(tokens, vec!["(", "work", "AND", "important", ")"]);
+    }
+
+    #[test]
+    fn test_tokenize_nested_parentheses() {
+        let tokens = QueryExpr::tokenize("(work or personal) and important");
+        assert_eq!(tokens, vec!["(", "work", "OR", "personal", ")", "AND", "important"]);
+    }
+
+    #[test]
+    fn test_tokenize_multiple_parentheses() {
+        let tokens = QueryExpr::tokenize("((work))");
+        assert_eq!(tokens, vec!["(", "(", "work", ")", ")"]);
+    }
+
+    #[test]
+    fn test_tokenize_preserves_text_in_parentheses() {
+        let tokens = QueryExpr::tokenize("(work important)");
+        assert_eq!(tokens, vec!["(", "work", "important", ")"]);
+    }
+
+    // ============================================================
+    // PARSE TESTS - Simple Tags
+    // ============================================================
+
+    #[test]
+    fn test_parse_single_tag() {
+        let result = QueryExpr::parse("work").unwrap();
+        assert_eq!(result, QueryExpr::Tag("work".to_string()));
+    }
+
+    #[test]
+    fn test_parse_single_tag_case_insensitive() {
+        let result = QueryExpr::parse("WORK").unwrap();
+        assert_eq!(result, QueryExpr::Tag("work".to_string()));
+    }
+
+    #[test]
+    fn test_parse_single_tag_mixed_case() {
+        let result = QueryExpr::parse("WoRk").unwrap();
+        assert_eq!(result, QueryExpr::Tag("work".to_string()));
+    }
+
+    #[test]
+    fn test_parse_empty_query() {
+        let result = QueryExpr::parse("");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_whitespace_only() {
+        let result = QueryExpr::parse("   ");
+        assert!(result.is_err());
+    }
+
+    // ============================================================
+    // PARSE TESTS - AND
+    // ============================================================
+
+    #[test]
+    fn test_parse_and_basic() {
+        let result = QueryExpr::parse("work and important").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::And(
+                Box::new(QueryExpr::Tag("work".to_string())),
+                Box::new(QueryExpr::Tag("important".to_string()))
+            )
+        );
+    }
+
+    #[test]
+    fn test_parse_and_case_insensitive() {
+        let result = QueryExpr::parse("work AND important").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::And(
+                Box::new(QueryExpr::Tag("work".to_string())),
+                Box::new(QueryExpr::Tag("important".to_string()))
+            )
+        );
+    }
+
+    #[test]
+    fn test_parse_multiple_and() {
+        let result = QueryExpr::parse("work and important and archived").unwrap();
+        // Left associative: (work and important) and archived
+        assert_eq!(
+            result,
+            QueryExpr::And(
+                Box::new(QueryExpr::And(
+                    Box::new(QueryExpr::Tag("work".to_string())),
+                    Box::new(QueryExpr::Tag("important".to_string()))
+                )),
+                Box::new(QueryExpr::Tag("archived".to_string()))
+            )
+        );
+    }
+
+    // ============================================================
+    // PARSE TESTS - OR
+    // ============================================================
+
+    #[test]
+    fn test_parse_or_basic() {
+        let result = QueryExpr::parse("work or personal").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::Or(
+                Box::new(QueryExpr::Tag("work".to_string())),
+                Box::new(QueryExpr::Tag("personal".to_string()))
+            )
+        );
+    }
+
+    #[test]
+    fn test_parse_or_case_insensitive() {
+        let result = QueryExpr::parse("work OR personal").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::Or(
+                Box::new(QueryExpr::Tag("work".to_string())),
+                Box::new(QueryExpr::Tag("personal".to_string()))
+            )
+        );
+    }
+
+    #[test]
+    fn test_parse_multiple_or() {
+        let result = QueryExpr::parse("work or personal or archived").unwrap();
+        // Left associative: (work or personal) or archived
+        assert_eq!(
+            result,
+            QueryExpr::Or(
+                Box::new(QueryExpr::Or(
+                    Box::new(QueryExpr::Tag("work".to_string())),
+                    Box::new(QueryExpr::Tag("personal".to_string()))
+                )),
+                Box::new(QueryExpr::Tag("archived".to_string()))
+            )
+        );
+    }
+
+    // ============================================================
+    // PARSE TESTS - NOT
+    // ============================================================
+
+    #[test]
+    fn test_parse_not_basic() {
+        let result = QueryExpr::parse("not archived").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::Not(Box::new(QueryExpr::Tag("archived".to_string())))
+        );
+    }
+
+    #[test]
+    fn test_parse_not_case_insensitive() {
+        let result = QueryExpr::parse("NOT archived").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::Not(Box::new(QueryExpr::Tag("archived".to_string())))
+        );
+    }
+
+    #[test]
+    fn test_parse_double_not() {
+        let result = QueryExpr::parse("not not work").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::Not(Box::new(QueryExpr::Not(Box::new(QueryExpr::Tag("work".to_string())))))
+        );
+    }
+
+    // ============================================================
+    // PARSE TESTS - Operator Precedence
+    // ============================================================
+
+    #[test]
+    fn test_parse_precedence_and_before_or() {
+        // AND has higher precedence than OR, so "work or personal and archived"
+        // parses as: work OR (personal AND archived)
+        let result = QueryExpr::parse("work or personal and archived").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::Or(
+                Box::new(QueryExpr::Tag("work".to_string())),
+                Box::new(QueryExpr::And(
+                    Box::new(QueryExpr::Tag("personal".to_string())),
+                    Box::new(QueryExpr::Tag("archived".to_string()))
+                ))
+            )
+        );
+    }
+
+    #[test]
+    fn test_parse_precedence_not_before_and() {
+        // NOT has highest precedence, so "work and not archived"
+        // parses as: work AND (NOT archived)
+        let result = QueryExpr::parse("work and not archived").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::And(
+                Box::new(QueryExpr::Tag("work".to_string())),
+                Box::new(QueryExpr::Not(Box::new(QueryExpr::Tag("archived".to_string()))))
+            )
+        );
+    }
+
+    #[test]
+    fn test_parse_precedence_not_before_or() {
+        // NOT has highest precedence, so "work or not archived"
+        // parses as: work OR (NOT archived)
+        let result = QueryExpr::parse("work or not archived").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::Or(
+                Box::new(QueryExpr::Tag("work".to_string())),
+                Box::new(QueryExpr::Not(Box::new(QueryExpr::Tag("archived".to_string()))))
+            )
+        );
+    }
+
+    // ============================================================
+    // PARSE TESTS - Parentheses
+    // ============================================================
+
+    #[test]
+    fn test_parse_parentheses_or_before_and() {
+        // Parentheses override precedence: "(work or personal) and archived"
+        let result = QueryExpr::parse("(work or personal) and archived").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::And(
+                Box::new(QueryExpr::Or(
+                    Box::new(QueryExpr::Tag("work".to_string())),
+                    Box::new(QueryExpr::Tag("personal".to_string()))
+                )),
+                Box::new(QueryExpr::Tag("archived".to_string()))
+            )
+        );
+    }
+
+    #[test]
+    fn test_parse_nested_parentheses() {
+        let result = QueryExpr::parse("((work))").unwrap();
+        assert_eq!(result, QueryExpr::Tag("work".to_string()));
+    }
+
+    #[test]
+    fn test_parse_complex_nested() {
+        let result = QueryExpr::parse("(work and not personal) or archived").unwrap();
+        assert_eq!(
+            result,
+            QueryExpr::Or(
+                Box::new(QueryExpr::And(
+                    Box::new(QueryExpr::Tag("work".to_string())),
+                    Box::new(QueryExpr::Not(Box::new(QueryExpr::Tag("personal".to_string()))))
+                )),
+                Box::new(QueryExpr::Tag("archived".to_string()))
+            )
+        );
+    }
+
+    #[test]
+    fn test_parse_missing_closing_parenthesis() {
+        let result = QueryExpr::parse("(work and important");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Missing closing parenthesis"));
+    }
+
+    #[test]
+    fn test_parse_extra_closing_parenthesis() {
+        // Extra closing parenthesis will be treated as a tag name
+        let result = QueryExpr::parse("work)");
+        let parsed = result.unwrap();
+        assert_eq!(parsed, QueryExpr::Tag("work)".to_string()));
+    }
+
+    // ============================================================
+    // TO_SQL TESTS
+    // ============================================================
+
+    #[test]
+    fn test_to_sql_single_tag() {
+        let conn = create_test_db();
+        let expr = QueryExpr::Tag("work".to_string());
+        let sql = expr.to_sql(&conn).unwrap();
+        assert!(sql.contains("SELECT file_path FROM file_tags"));
+        assert!(sql.contains("WHERE name = 'work'"));
+    }
+
+    #[test]
+    fn test_to_sql_and() {
+        let conn = create_test_db();
+        let expr = QueryExpr::And(
+            Box::new(QueryExpr::Tag("work".to_string())),
+            Box::new(QueryExpr::Tag("important".to_string())),
+        );
+        let sql = expr.to_sql(&conn).unwrap();
+        assert!(sql.contains("INTERSECT"));
+    }
+
+    #[test]
+    fn test_to_sql_or() {
+        let conn = create_test_db();
+        let expr = QueryExpr::Or(
+            Box::new(QueryExpr::Tag("work".to_string())),
+            Box::new(QueryExpr::Tag("personal".to_string())),
+        );
+        let sql = expr.to_sql(&conn).unwrap();
+        assert!(sql.contains("UNION"));
+    }
+
+    #[test]
+    fn test_to_sql_not() {
+        let conn = create_test_db();
+        let expr = QueryExpr::Not(Box::new(QueryExpr::Tag("archived".to_string())));
+        let sql = expr.to_sql(&conn).unwrap();
+        assert!(sql.contains("NOT IN"));
+    }
+
+    #[test]
+    fn test_to_sql_nonexistent_tag() {
+        let conn = create_test_db();
+        let expr = QueryExpr::Tag("nonexistent".to_string());
+        let result = expr.to_sql(&conn);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("does not exist"));
+    }
+
+    // ============================================================
+    // ERROR CASES
+    // ============================================================
+
+    #[test]
+    fn test_parse_empty_string_error() {
+        let result = QueryExpr::parse("");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_unexpected_end_in_not() {
+        // "not" followed by nothing
+        let result = QueryExpr::parse("not");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_unexpected_end_in_primary() {
+        // Just a closing paren without opening
+        let result = QueryExpr::parse(")");
+        // This parses as Tag(")") since ) outside parens is treated as text
+        let parsed = result.unwrap();
+        assert_eq!(parsed, QueryExpr::Tag(")".to_string()));
+    }
+
+    #[test]
+    fn test_parse_tag_with_sql_injection_attempt() {
+        // Tag names with quotes should be handled safely
+        let conn = create_test_db();
+        let expr = QueryExpr::Tag("work' OR '1'='1".to_string());
+        let sql = expr.to_sql(&conn);
+        // Should fail because tag doesn't exist, not due to SQL injection
+        assert!(sql.is_err());
+    }
+
+    // ============================================================
+    // INTEGRATION TESTS
+    // ============================================================
+
+    #[test]
+    fn test_query_files_empty_result() {
+        let conn = create_test_db();
+        // Create a file tag association
+        conn.execute(
+            "INSERT INTO file_tags (file_path, tag_id) VALUES ('/test/file.txt', 1)",
+            [],
+        ).unwrap();
+
+        let result = query_files(&conn, "nonexistent");
+        assert!(result.is_ok());
+        assert!(result.unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_query_files_simple_tag() {
+        let conn = create_test_db();
+        conn.execute(
+            "INSERT INTO file_tags (file_path, tag_id) VALUES ('/test/work.txt', 1)",
+            [],
+        ).unwrap();
+
+        let result = query_files(&conn, "work").unwrap();
+        assert_eq!(result, vec!["/test/work.txt"]);
+    }
+
+    #[test]
+    fn test_query_files_and() {
+        let conn = create_test_db();
+        // Create two tags for same file
+        conn.execute(
+            "INSERT INTO file_tags (file_path, tag_id) VALUES ('/test/file.txt', 1)",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO file_tags (file_path, tag_id) VALUES ('/test/file.txt', 2)",
+            [],
+        ).unwrap();
+
+        let result = query_files(&conn, "work and important").unwrap();
+        assert_eq!(result, vec!["/test/file.txt"]);
+    }
+
+    #[test]
+    fn test_query_files_or() {
+        let conn = create_test_db();
+        conn.execute(
+            "INSERT INTO file_tags (file_path, tag_id) VALUES ('/test/work.txt', 1)",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO file_tags (file_path, tag_id) VALUES ('/test/personal.txt', 4)",
+            [],
+        ).unwrap();
+
+        let result = query_files(&conn, "work or personal").unwrap();
+        assert!(result.contains(&"/test/work.txt".to_string()));
+        assert!(result.contains(&"/test/personal.txt".to_string()));
+    }
+
+    #[test]
+    fn test_query_files_not() {
+        let conn = create_test_db();
+        // Create files with work tag, some archived some not
+        conn.execute(
+            "INSERT INTO file_tags (file_path, tag_id) VALUES ('/test/active.txt', 1)",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO file_tags (file_path, tag_id) VALUES ('/test/archived.txt', 1)",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO file_tags (file_path, tag_id) VALUES ('/test/archived.txt', 3)",
+            [],
+        ).unwrap();
+
+        let result = query_files(&conn, "work and not archived").unwrap();
+        assert_eq!(result, vec!["/test/active.txt"]);
+    }
+}

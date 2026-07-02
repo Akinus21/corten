@@ -197,19 +197,164 @@ fn infer_file_type(path: &Path) -> String {
 mod tests {
     use super::*;
 
+    // ============================================================
+    // INFER_FILE_TYPE TESTS - Documents
+    // ============================================================
+
     #[test]
-    fn test_infer_file_type() {
+    fn test_infer_file_type_pdf() {
         assert_eq!(infer_file_type(Path::new("test.pdf")), "PDF");
+        assert_eq!(infer_file_type(Path::new("document.PDF")), "PDF");
+    }
+
+    #[test]
+    fn test_infer_file_type_word() {
+        assert_eq!(infer_file_type(Path::new("document.doc")), "Word Document");
         assert_eq!(infer_file_type(Path::new("document.docx")), "Word Document");
-        assert_eq!(infer_file_type(Path::new("image.png")), "Image");
-        assert_eq!(infer_file_type(Path::new("noextension")), "Unknown");
+        assert_eq!(infer_file_type(Path::new("DOC.DOCX")), "Word Document");
+    }
+
+    #[test]
+    fn test_infer_file_type_spreadsheet() {
+        assert_eq!(infer_file_type(Path::new("data.xls")), "Spreadsheet");
+        assert_eq!(infer_file_type(Path::new("data.xlsx")), "Spreadsheet");
+        assert_eq!(infer_file_type(Path::new("SPREADSHEET.XLSX")), "Spreadsheet");
+    }
+
+    #[test]
+    fn test_infer_file_type_presentation() {
+        assert_eq!(infer_file_type(Path::new("slides.ppt")), "Presentation");
+        assert_eq!(infer_file_type(Path::new("slides.pptx")), "Presentation");
+    }
+
+    // ============================================================
+    // INFER_FILE_TYPE TESTS - Text/Markdown
+    // ============================================================
+
+    #[test]
+    fn test_infer_file_type_text() {
+        assert_eq!(infer_file_type(Path::new("readme.txt")), "Text File");
+        assert_eq!(infer_file_type(Path::new("notes.TXT")), "Text File");
+    }
+
+    #[test]
+    fn test_infer_file_type_markdown() {
+        assert_eq!(infer_file_type(Path::new("readme.md")), "Markdown");
+        assert_eq!(infer_file_type(Path::new("notes.markdown")), "Markdown");
+    }
+
+    // ============================================================
+    // INFER_FILE_TYPE TESTS - Code Files
+    // ============================================================
+
+    #[test]
+    fn test_infer_file_type_rust() {
+        assert_eq!(infer_file_type(Path::new("main.rs")), "Rust Source");
+        assert_eq!(infer_file_type(Path::new("lib.RS")), "Rust Source");
         assert_eq!(infer_file_type(Path::new("RUST.RS")), "Rust Source");
     }
 
     #[test]
-    fn test_build_default_pipeline() {
-        let pipeline = build_default_pipeline();
-        // Just verify it doesn't panic
-        assert!(true);
+    fn test_infer_file_type_python() {
+        assert_eq!(infer_file_type(Path::new("script.py")), "Python Source");
+        assert_eq!(infer_file_type(Path::new("SCRIPT.PY")), "Python Source");
+    }
+
+    #[test]
+    fn test_infer_file_type_javascript() {
+        assert_eq!(infer_file_type(Path::new("app.js")), "JavaScript");
+        assert_eq!(infer_file_type(Path::new("APP.JS")), "JavaScript");
+    }
+
+    #[test]
+    fn test_infer_file_type_typescript() {
+        assert_eq!(infer_file_type(Path::new("types.ts")), "TypeScript");
+        assert_eq!(infer_file_type(Path::new("TYPES.TS")), "TypeScript");
+    }
+
+    #[test]
+    fn test_infer_file_type_json() {
+        assert_eq!(infer_file_type(Path::new("config.json")), "JSON");
+        assert_eq!(infer_file_type(Path::new("CONFIG.JSON")), "JSON");
+    }
+
+    #[test]
+    fn test_infer_file_type_toml() {
+        assert_eq!(infer_file_type(Path::new("Cargo.toml")), "TOML");
+        assert_eq!(infer_file_type(Path::new("CONFIG.TOML")), "TOML");
+    }
+
+    #[test]
+    fn test_infer_file_type_yaml() {
+        assert_eq!(infer_file_type(Path::new("config.yaml")), "YAML");
+        assert_eq!(infer_file_type(Path::new("config.yml")), "YAML");
+    }
+
+    // ============================================================
+    // INFER_FILE_TYPE TESTS - Media
+    // ============================================================
+
+    #[test]
+    fn test_infer_file_type_image() {
+        assert_eq!(infer_file_type(Path::new("photo.png")), "Image");
+        assert_eq!(infer_file_type(Path::new("photo.jpg")), "Image");
+        assert_eq!(infer_file_type(Path::new("photo.jpeg")), "Image");
+        assert_eq!(infer_file_type(Path::new("animation.gif")), "Image");
+        assert_eq!(infer_file_type(Path::new("PHOTO.PNG")), "Image");
+    }
+
+    #[test]
+    fn test_infer_file_type_audio() {
+        assert_eq!(infer_file_type(Path::new("song.mp3")), "Audio");
+        assert_eq!(infer_file_type(Path::new("track.wav")), "Audio");
+        assert_eq!(infer_file_type(Path::new("music.flac")), "Audio");
+        assert_eq!(infer_file_type(Path::new("AUDIO.MP3")), "Audio");
+    }
+
+    #[test]
+    fn test_infer_file_type_video() {
+        assert_eq!(infer_file_type(Path::new("movie.mp4")), "Video");
+        assert_eq!(infer_file_type(Path::new("clip.mkv")), "Video");
+        assert_eq!(infer_file_type(Path::new("video.avi")), "Video");
+        assert_eq!(infer_file_type(Path::new("VIDEO.MP4")), "Video");
+    }
+
+    // ============================================================
+    // INFER_FILE_TYPE TESTS - Archives
+    // ============================================================
+
+    #[test]
+    fn test_infer_file_type_zip() {
+        assert_eq!(infer_file_type(Path::new("archive.zip")), "Archive");
+        assert_eq!(infer_file_type(Path::new("backup.ZIP")), "Archive");
+    }
+
+    #[test]
+    fn test_infer_file_type_tar() {
+        assert_eq!(infer_file_type(Path::new("backup.tar")), "Archive");
+        assert_eq!(infer_file_type(Path::new("backup.tar.gz")), "Archive");
+    }
+
+    #[test]
+    fn test_infer_file_type_rar() {
+        assert_eq!(infer_file_type(Path::new("archive.rar")), "Archive");
+    }
+
+    // ============================================================
+    // INFER_FILE_TYPE TESTS - Unknown/Edge Cases
+    // ============================================================
+
+    #[test]
+    fn test_infer_file_type_no_extension() {
+        assert_eq!(infer_file_type(Path::new("noextension")), "Unknown");
+        assert_eq!(infer_file_type(Path::new("README")), "Unknown");
+        assert_eq!(infer_file_type(Path::new(".hidden")), "Unknown");
+    }
+
+    #[test]
+    fn test_infer_file_type_unknown_extension() {
+        assert_eq!(infer_file_type(Path::new("file.xyz")), "XYZ file");
+        assert_eq!(infer_file_type(Path::new("file.abc")), "ABC file");
+        assert_eq!(infer_file_type(Path::new("document.doc")), "DOC file");
     }
 }
