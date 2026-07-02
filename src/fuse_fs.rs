@@ -66,6 +66,7 @@ fn check_fuse_config() -> Result<(), String> {
 pub struct CortenFs {
     db: rusqlite::Connection,
     inode_to_path: HashMap<u64, String>,
+    next_offset: HashMap<u64, i64>,  // Track next offset per directory (high water mark)
 }
 
 impl CortenFs {
@@ -74,6 +75,7 @@ impl CortenFs {
         Self {
             db,
             inode_to_path: HashMap::new(),
+            next_offset: HashMap::new(),
         }
     }
 }
@@ -197,6 +199,11 @@ impl Filesystem for CortenFs {
 
     fn readdir(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, mut reply: ReplyDirectory) {
         eprintln!("FUSE readdir: ino={}, offset={}", ino, offset);
+
+        // High water mark: if offset is less than what we've returned before, start from where we left off
+        let high_water_mark = self.next_offset.get(&ino).copied().unwrap_or(0);
+        let effective_offset = if offset < high_water_mark { high_water_mark } else { offset };
+
         if ino == 1 {
             let tags = match db::get_all_tags(&self.db) {
                 Ok(t) => t,
@@ -215,8 +222,16 @@ impl Filesystem for CortenFs {
                 all_entries.push((*id as u64 + 10, (i + 2) as i64, FileType::Directory, tag_name.as_str()));
             }
 
-            for entry in all_entries.iter().skip(offset as usize) {
+            // Track how many entries we actually return to update high water mark
+            let mut entries_returned = 0;
+            for entry in all_entries.iter().skip(effective_offset as usize) {
                 let _ = reply.add(entry.0, entry.1, entry.2, entry.3);
+                entries_returned += 1;
+            }
+
+            // Update high water mark - next call should start after these entries
+            if entries_returned > 0 {
+                self.next_offset.insert(ino, effective_offset + entries_returned as i64);
             }
             reply.ok();
         } else if ino > 10 {
@@ -263,8 +278,16 @@ impl Filesystem for CortenFs {
                 }
             }
 
-            for entry in all_entries.iter().skip(offset as usize) {
+            // Track how many entries we actually return to update high water mark
+            let mut entries_returned = 0;
+            for entry in all_entries.iter().skip(effective_offset as usize) {
                 let _ = reply.add(entry.0, entry.1, entry.2, entry.3.as_str());
+                entries_returned += 1;
+            }
+
+            // Update high water mark - next call should start after these entries
+            if entries_returned > 0 {
+                self.next_offset.insert(ino, effective_offset + entries_returned as i64);
             }
             reply.ok();
         } else {
@@ -273,6 +296,7 @@ impl Filesystem for CortenFs {
     }
 
     fn readlink(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyData) {
+        eprintln!("FUSE readlink: ino={}", ino);
         if let Some(path) = self.inode_to_path.get(&ino) {
             reply.data(path.as_bytes());
             return;
