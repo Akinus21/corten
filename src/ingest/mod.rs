@@ -48,6 +48,13 @@ impl IngestPipeline {
             return String::new();
         }
 
+        // Guard: empty files return empty string
+        if let Ok(metadata) = path.metadata() {
+            if metadata.len() == 0 {
+                return String::new();
+            }
+        }
+
         let extension = path
             .extension()
             .and_then(|e| e.to_str())
@@ -81,7 +88,7 @@ fn infer_mime_type(path: &Path) -> String {
         .to_lowercase();
 
     let mime_from_ext = match extension.as_str() {
-        "txt" => "text/plain",
+        "txt" | "text" => "text/plain",
         "md" | "markdown" => "text/markdown",
         "rs" => "text/x-rust",
         "py" => "text/x-python",

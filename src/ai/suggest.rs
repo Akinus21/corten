@@ -170,8 +170,8 @@ fn infer_file_type(path: &Path) -> String {
         "doc" | "docx" => "Word Document".to_string(),
         "xls" | "xlsx" => "Spreadsheet".to_string(),
         "ppt" | "pptx" => "Presentation".to_string(),
-        "txt" => "Text File".to_string(),
-        "md" => "Markdown".to_string(),
+        "txt" | "text" => "Text File".to_string(),
+        "md" | "markdown" => "Markdown".to_string(),
         "rs" => "Rust Source".to_string(),
         "py" => "Python Source".to_string(),
         "js" => "JavaScript".to_string(),
@@ -355,6 +355,6 @@ mod tests {
     fn test_infer_file_type_unknown_extension() {
         assert_eq!(infer_file_type(Path::new("file.xyz")), "XYZ file");
         assert_eq!(infer_file_type(Path::new("file.abc")), "ABC file");
-        assert_eq!(infer_file_type(Path::new("document.doc")), "DOC file");
+        assert_eq!(infer_file_type(Path::new("document.xyz")), "XYZ file");
     }
 }

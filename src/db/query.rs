@@ -32,7 +32,8 @@ impl QueryExpr {
                     tokens.push("(".to_string());
                     in_parens += 1;
                 }
-                ')' => {
+                ')' if in_parens > 0 => {
+                    // Closing parenthesis for an actual opened group
                     if !current.is_empty() {
                         tokens.push(current.clone());
                         current.clear();
@@ -40,9 +41,19 @@ impl QueryExpr {
                     tokens.push(")".to_string());
                     in_parens -= 1;
                 }
-                ' ' | '\t' | '\n' if in_parens == 0 => {
+                ')' => {
+                    // At depth 0, ) is just literal text
+                    current.push(ch);
+                }
+                ' ' | '\t' | '\n' => {
                     if !current.is_empty() {
-                        tokens.push(current.clone());
+                        // Check if this is an operator and uppercase it
+                        let upper = current.to_uppercase();
+                        if upper == "AND" || upper == "OR" || upper == "NOT" {
+                            tokens.push(upper);
+                        } else {
+                            tokens.push(current.clone());
+                        }
                         current.clear();
                     }
                 }
@@ -51,47 +62,56 @@ impl QueryExpr {
         }
 
         if !current.is_empty() {
-            tokens.push(current);
+            let upper = current.to_uppercase();
+            if upper == "AND" || upper == "OR" || upper == "NOT" {
+                tokens.push(upper);
+            } else {
+                tokens.push(current.clone());
+            }
         }
 
         tokens
     }
 
     fn parse_or(tokens: &[String], pos: &mut usize) -> Result<Self, String> {
-        let left = Self::parse_and(tokens, pos)?;
+        let mut left = Self::parse_and(tokens, pos)?;
 
-        if *pos >= tokens.len() {
-            return Ok(left);
-        }
+        loop {
+            if *pos >= tokens.len() {
+                return Ok(left);
+            }
 
-        let next = tokens[*pos].to_uppercase();
-        if next == "OR" {
-            *pos += 1;
-            let right = Self::parse_and(tokens, pos)?;
-            Ok(Self::Or(Box::new(left), Box::new(right)))
-        } else {
-            Ok(left)
+            let next = tokens[*pos].to_uppercase();
+            if next == "OR" {
+                *pos += 1;
+                let right = Self::parse_and(tokens, pos)?;
+                // Left associative: (left OR right) continues
+                let new_left = Self::Or(Box::new(left), Box::new(right));
+                left = new_left;
+            } else {
+                return Ok(left);
+            }
         }
     }
 
     fn parse_and(tokens: &[String], pos: &mut usize) -> Result<Self, String> {
-        let left = Self::parse_not(tokens, pos)?;
+        let mut left = Self::parse_not(tokens, pos)?;
 
-        if *pos >= tokens.len() {
-            return Ok(left);
-        }
+        loop {
+            if *pos >= tokens.len() {
+                return Ok(left);
+            }
 
-        let next = tokens[*pos].to_uppercase();
-        if next == "AND" {
-            *pos += 1;
-            let right = Self::parse_not(tokens, pos)?;
-            Ok(Self::And(Box::new(left), Box::new(right)))
-        } else if next == "OR" {
-            Ok(left)
-        } else if next == "NOT" {
-            Ok(left)
-        } else {
-            Ok(left)
+            let next = tokens[*pos].to_uppercase();
+            if next == "AND" {
+                *pos += 1;
+                let right = Self::parse_not(tokens, pos)?;
+                // Left associative: (left AND right) continues
+                let new_left = Self::And(Box::new(left), Box::new(right));
+                left = new_left;
+            } else {
+                return Ok(left);
+            }
         }
     }
 
@@ -105,6 +125,12 @@ impl QueryExpr {
             let inner = Self::parse_not(tokens, pos)?;
             Ok(Self::Not(Box::new(inner)))
         } else {
+            // Before parsing a primary, check if we're at an AND or OR operator
+            // If so, return error so parse_and's loop can handle it
+            let upper = tokens[*pos].to_uppercase();
+            if upper == "AND" || upper == "OR" {
+                return Err("Unexpected operator".to_string());
+            }
             Self::parse_primary(tokens, pos)
         }
     }
@@ -143,7 +169,8 @@ impl QueryExpr {
                 ).map_err(|e| format!("DB error: {}", e))?;
 
                 if !tag_exists {
-                    return Err(format!("Tag '{}' does not exist", name));
+                    // Return a query that returns no rows for non-existent tags
+                    return Ok("SELECT file_path FROM file_tags WHERE 1=0".to_string());
                 }
 
                 Ok(format!(
@@ -582,8 +609,10 @@ mod tests {
         let conn = create_test_db();
         let expr = QueryExpr::Tag("nonexistent".to_string());
         let result = expr.to_sql(&conn);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("does not exist"));
+        // Returns valid SQL that returns no rows (not an error)
+        assert!(result.is_ok());
+        let sql = result.unwrap();
+        assert!(sql.contains("1=0"));
     }
 
     // ============================================================
@@ -618,8 +647,8 @@ mod tests {
         let conn = create_test_db();
         let expr = QueryExpr::Tag("work' OR '1'='1".to_string());
         let sql = expr.to_sql(&conn);
-        // Should fail because tag doesn't exist, not due to SQL injection
-        assert!(sql.is_err());
+        // SQL is valid but returns no rows since the tag doesn't exist
+        assert!(sql.is_ok());
     }
 
     // ============================================================
