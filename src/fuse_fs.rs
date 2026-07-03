@@ -15,6 +15,25 @@ use std::time::{Duration, SystemTime};
 static MOUNT_POINT: once_cell::sync::Lazy<Mutex<Option<String>>> =
     once_cell::sync::Lazy::new(|| Mutex::new(None));
 
+/// Unescape shell-style escapes in filenames.
+/// Shell escapes spaces with backslash, so "file\\ name.txt" becomes "file name.txt".
+fn unescape_filename(s: &str) -> String {
+    let mut result = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                result.push(next);
+            } else {
+                result.push(c);
+            }
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
 pub fn get_mount_point() -> Option<String> {
     MOUNT_POINT.lock().unwrap().clone()
 }
@@ -143,7 +162,9 @@ impl Filesystem for CortenFs {
             };
 
             // Search for file in this tag by filename
-            let lookup_name = name_str.as_ref();
+            // Unescape the lookup name since shell passes escaped filenames (e.g., "file\\ name.txt")
+            let unescaped_lookup_name = unescape_filename(&name_str);
+            let lookup_name = unescaped_lookup_name.as_str();
             eprintln!("DEBUG lookup: looking for filename={:?} in tag={}", lookup_name, tag_name);
             if let Ok(file_tags) = db::get_all_file_tags(&self.db) {
                 // First loop: find the matching file
@@ -271,8 +292,8 @@ impl Filesystem for CortenFs {
             }
         }
 
-        // File inodes are >= 11000
-        if ino >= 11000 {
+        // File inodes are >= 10000 (Tag 0: 10002+, Tag 1: 11002+, etc.)
+        if ino >= 10000 {
             if let Some(path) = self.inode_to_path.get(&ino) {
                 let metadata = std::fs::metadata(path).ok();
                 let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -435,10 +456,13 @@ impl Filesystem for CortenFs {
         reply.error(ENOENT);
     }
 
-    fn open(&mut self, _req: &fuse::Request, ino: u64, _flags: i32, reply: fuse::ReplyOpen) {
+    fn open(&mut self, _req: &fuse::Request, ino: u64, flags: i32, reply: fuse::ReplyOpen) {
+        eprintln!("FUSE open: ino={}, flags={:#o}", ino, flags);
         if self.inode_to_path.contains_key(&ino) || ino == 1 || ino > 10 {
+            eprintln!("FUSE open: allowing ino={}, fh=0", ino);
             reply.opened(0, 0);
         } else {
+            eprintln!("FUSE open: ENOENT for ino={}", ino);
             reply.error(ENOENT);
         }
     }
