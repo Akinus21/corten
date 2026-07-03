@@ -287,7 +287,7 @@ impl Filesystem for CortenFs {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| file_path.clone());
                     self.inode_to_path.insert(file_ino, file_path.clone());
-                    all_entries.push((file_ino, all_entries.len() as i64, FileType::Symlink, file_name));
+                    all_entries.push((file_ino, all_entries.len() as i64, FileType::RegularFile, file_name));
                 }
             }
 
@@ -336,22 +336,30 @@ impl Filesystem for CortenFs {
         }
     }
 
-    fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
-        eprintln!("FUSE read: ino={}, offset={}", ino, offset);
+    fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
+        eprintln!("FUSE read: ino={}, offset={}, size={}", ino, offset, size);
 
         // First check if it's a file inode
         if let Some(path) = self.inode_to_path.get(&ino) {
-            let content = path.as_bytes();
-            if offset as usize >= content.len() {
-                reply.data(&[]);
-            } else {
-                reply.data(&content[offset as usize..]);
+            // Actually read the file contents, not the path
+            match std::fs::read(path) {
+                Ok(content) => {
+                    if offset as usize >= content.len() {
+                        reply.data(&[]);
+                    } else {
+                        let end = (offset as usize + size as usize).min(content.len());
+                        reply.data(&content[offset as usize..end]);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("FUSE read: failed to read file {}: {}", path, e);
+                    reply.error(ENOENT);
+                }
             }
             return;
         }
 
-        // For tag directories (ino > 10), return empty data or a placeholder
-        // Tag directories don't have readable content - they are accessed via readdir
+        // For tag directories (ino > 10), return empty data
         reply.data(&[])
     }
 }
