@@ -294,17 +294,22 @@ impl Filesystem for CortenFs {
 
         // File inodes are >= 10000 (Tag 0: 10002+, Tag 1: 11002+, etc.)
         if ino >= 10000 {
+            eprintln!("DEBUG getattr: ENTERING file inode handler for ino={}", ino);
             // Calculate tag_id and file_index from inode
             // Formula: 10000 + (tag_id * 1000) + file_index
             // file_index starts at 2 (0=. 1=.. 2+=files)
             let tag_id = ((ino - 10000) / 1000) as i64;
             let file_index = (ino - 10000) % 1000;
+            eprintln!("DEBUG getattr: calculated tag_id={}, file_index={}", tag_id, file_index);
 
             // Look up tag name from tag_id
             if let Ok(tags) = db::get_all_tags(&self.db) {
+                eprintln!("DEBUG getattr: tags found count={}", tags.len());
                 if let Some(tag_name) = tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()) {
+                    eprintln!("DEBUG getattr: tag found tag_id={}, tag_name={}", tag_id, tag_name);
                     // Find the file at file_index in this tag
                     if let Ok(file_tags) = db::get_all_file_tags(&self.db) {
+                        eprintln!("DEBUG getattr: file_tags count={} for tag={}", file_tags.len(), tag_name);
                         let mut count: u64 = 2;  // Start at 2 for . and ..
                         for (file_path, _, ft_tag_name, _) in &file_tags {
                             if *ft_tag_name == tag_name {
@@ -313,6 +318,7 @@ impl Filesystem for CortenFs {
                                     let metadata = std::fs::metadata(file_path).ok();
                                     let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
                                     let mtime = metadata.and_then(|m| m.modified().ok()).unwrap_or(ts);
+                                    eprintln!("DEBUG getattr: FOUND file at file_index={}, path={}, size={}", file_index, file_path, size);
 
                                     let attr = FileAttr {
                                         ino,
@@ -337,13 +343,18 @@ impl Filesystem for CortenFs {
                                 count += 1;
                             }
                         }
+                        eprintln!("DEBUG getattr: file_index={} not found after iterating all files", file_index);
                     }
+                } else {
+                    eprintln!("DEBUG getattr: tag_id={} NOT found in tags", tag_id);
                 }
             }
             reply.error(ENOENT);
             return;
         }
 
+        // Handle inodes 2-9999 (currently unhandled)
+        eprintln!("DEBUG getattr: ino={} is between 2 and 9999, unhandled", ino);
         reply.error(ENOENT);
     }
 
