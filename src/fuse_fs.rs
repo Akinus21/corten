@@ -4,7 +4,7 @@ use crate::db;
 use fuse::{
     FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
 };
-use libc::ENOENT;
+use libc::{ENOENT, ENOSYS};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -142,40 +142,67 @@ impl Filesystem for CortenFs {
                 return;
             };
 
-            // Search for file in this tag
+            // Search for file in this tag by filename
+            let lookup_name = name_str.as_ref();
+            eprintln!("DEBUG lookup: looking for filename={:?} in tag={}", lookup_name, tag_name);
             if let Ok(file_tags) = db::get_all_file_tags(&self.db) {
-                for (file_path, _, ft_tag_name, _) in file_tags {
+                // First loop: find the matching file
+                let mut matching_file_path: Option<String> = None;
+                for (file_path, _, ft_tag_name, _) in &file_tags {
+                    eprintln!("DEBUG lookup: comparing ft_tag_name={:?} == tag_name={:?}, file_path={}", ft_tag_name, tag_name, file_path);
                     if *ft_tag_name == tag_name {
                         let file_name = std::path::Path::new(&file_path)
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_default();
-                        if file_name == name_str {
-                            // Found the file
-                            let file_ino = 10000u64 + ((parent - 10) as u64 * 1000) + self.inode_to_path.len() as u64 + 2;
-                            let ts = system_time_now();
-                            let attr = FileAttr {
-                                ino: file_ino,
-                                size: std::fs::metadata(file_path).map(|m| m.len()).unwrap_or(0),
-                                blocks: 1,
-                                blksize: 512,
-                                atime: ts,
-                                mtime: ts,
-                                ctime: ts,
-                                crtime: ts,
-                                kind: FileType::RegularFile,
-                                perm: 0o644,
-                                nlink: 1,
-                                uid: 0,
-                                gid: 0,
-                                rdev: 0,
-                                flags: 0,
-                            };
-                            let ttl = Duration::from_secs(3600);
-                            reply.entry(&ttl, &attr, 0);
-                            return;
+                        eprintln!("DEBUG lookup: comparing file_name={:?} == lookup_name={:?}", file_name, lookup_name);
+                        if file_name == lookup_name {
+                            matching_file_path = Some(file_path.clone());
+                            break;
                         }
                     }
+                }
+
+                // If we found a matching file, calculate the inode
+                if let Some(file_path) = matching_file_path {
+                    // Calculate the file inode using the SAME formula as readdir
+                    let base_file_ino: u64 = 10000 + ((parent - 10) as u64 * 1000);
+                    // Need to count how many entries come before this one in all_entries
+                    let mut count = 2; // Start after . and ..
+                    for (fp, _, ftn, _) in &file_tags {
+                        if *ftn == tag_name {
+                            if fp == &file_path {
+                                break;
+                            }
+                            count += 1;
+                        }
+                    }
+                    let file_ino = base_file_ino + count as u64;
+
+                    // Insert into inode_to_path
+                    self.inode_to_path.insert(file_ino, file_path.clone());
+
+                    let ts = system_time_now();
+                    let attr = FileAttr {
+                        ino: file_ino,
+                        size: std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0),
+                        blocks: 1,
+                        blksize: 512,
+                        atime: ts,
+                        mtime: ts,
+                        ctime: ts,
+                        crtime: ts,
+                        kind: FileType::RegularFile,
+                        perm: 0o644,
+                        nlink: 1,
+                        uid: 0,
+                        gid: 0,
+                        rdev: 0,
+                        flags: 0,
+                    };
+                    let ttl = Duration::from_secs(3600);
+                    reply.entry(&ttl, &attr, 0);
+                    return;
                 }
             }
             reply.error(ENOENT);
@@ -246,11 +273,10 @@ impl Filesystem for CortenFs {
 
         // File inodes are >= 11000
         if ino >= 11000 {
-            // This is a file inode - look up its path and metadata
             if let Some(path) = self.inode_to_path.get(&ino) {
                 let metadata = std::fs::metadata(path).ok();
                 let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
-                let mtime = metadata.as_ref().and_then(|m| m.modified().ok()).unwrap_or(ts);
+                let mtime = metadata.and_then(|m| m.modified().ok()).unwrap_or(ts);
                 let attr = FileAttr {
                     ino,
                     size,
@@ -415,6 +441,80 @@ impl Filesystem for CortenFs {
         } else {
             reply.error(ENOENT);
         }
+    }
+
+    fn mknod(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, mode: u32, _umask: u32, rdev: u32, reply: ReplyEntry) {
+        eprintln!("FUSE mknod: parent={}, name={}, mode={:#o}, rdev={}", parent, name.to_string_lossy(), mode, rdev);
+
+        // Only support regular files
+        if mode & 0o170000 != 0o100000 {
+            reply.error(ENOSYS);
+            return;
+        }
+
+        if parent > 10 {
+            // Creating a file in a tag directory
+            let tag_id = (parent - 10) as i64;
+            let _tag_name = match db::get_all_tags(&self.db) {
+                Ok(tags) => tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()),
+                Err(_) => None,
+            };
+            let Some(_tag_name) = _tag_name else {
+                reply.error(ENOENT);
+                return;
+            };
+
+            let name_str = name.to_string_lossy();
+            // Where should the file be stored? Use a standard location
+            let docs_dir = dirs::home_dir().unwrap_or_default().join("Documents");
+            let file_path = docs_dir.join(name_str.as_ref());
+
+            // Create the file
+            match std::fs::write(&file_path, b"") {
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("FUSE mknod: failed to create file: {}", e);
+                    reply.error(ENOENT);
+                    return;
+                }
+            }
+
+            // TODO: Add to database using db::add_file_tag(&self.db, &file_path.to_string_lossy(), tag_id, &_tag_name)
+            // if let Err(e) = db::add_file_tag(&self.db, &file_path.to_string_lossy(), tag_id, &_tag_name) {
+            //     eprintln!("FUSE mknod: failed to tag file: {}", e);
+            // }
+
+            // Calculate inode
+            let base_file_ino: u64 = 10000 + ((parent - 10) as u64 * 1000);
+            let file_ino = base_file_ino + 100; // Just use a high number for new files
+
+            // Insert into mapping
+            self.inode_to_path.insert(file_ino, file_path.to_string_lossy().to_string());
+
+            let ts = system_time_now();
+            let attr = FileAttr {
+                ino: file_ino,
+                size: 0,
+                blocks: 1,
+                blksize: 512,
+                atime: ts,
+                mtime: ts,
+                ctime: ts,
+                crtime: ts,
+                kind: FileType::RegularFile,
+                perm: (mode & 0o777) as u16,
+                nlink: 1,
+                uid: 0,
+                gid: 0,
+                rdev: 0,
+                flags: 0,
+            };
+            let ttl = Duration::from_secs(3600);
+            reply.entry(&ttl, &attr, 0);
+            return;
+        }
+
+        reply.error(ENOENT);
     }
 
     fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
