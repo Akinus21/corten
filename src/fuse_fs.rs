@@ -456,10 +456,51 @@ impl Filesystem for CortenFs {
         reply.error(ENOENT);
     }
 
-    fn open(&mut self, _req: &fuse::Request, ino: u64, flags: i32, reply: fuse::ReplyOpen) {
-        eprintln!("FUSE open: ino={}, flags={:#o}", ino, flags);
-        if self.inode_to_path.contains_key(&ino) || ino == 1 || ino > 10 {
-            eprintln!("FUSE open: allowing ino={}, fh=0", ino);
+    fn open(&mut self, _req: &fuse::Request, ino: u64, _flags: i32, reply: fuse::ReplyOpen) {
+        eprintln!("FUSE open: ino={}", ino);
+
+        // Check if we already have this inode mapped
+        if self.inode_to_path.contains_key(&ino) {
+            eprintln!("FUSE open: found in inode_to_path, allowing ino={}, fh=0", ino);
+            reply.opened(0, 0);
+            return;
+        }
+
+        // For file inodes (>= 10000), calculate the path from the inode
+        if ino >= 10000 {
+            // File inode: extract tag_id and file_index
+            // Formula: base_file_ino = 10000 + (tag_id * 1000)
+            // For tag_id=0: files start at 10002 (after . and ..)
+            // For tag_id=1: files start at 11002, etc.
+            let tag_id = ((ino - 10000) / 1000) as i64;
+            let file_index = (ino - 10000) % 1000;
+
+            // Look up the tag name from tag_id
+            if let Ok(tags) = db::get_all_tags(&self.db) {
+                if let Some(tag_name) = tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()) {
+                    // Look up the file from file_tags using tag_name and file_index
+                    if let Ok(file_tags) = db::get_all_file_tags(&self.db) {
+                        let mut count = 2;  // Start at 2 for . and ..
+                        for (fp, _, ftn, _) in &file_tags {
+                            if *ftn == tag_name {
+                                if count == file_index as i64 {
+                                    // Found it - add to inode_to_path and open
+                                    eprintln!("FUSE open: calculated path for ino={}: {}", ino, fp);
+                                    self.inode_to_path.insert(ino, fp.clone());
+                                    reply.opened(0, 0);
+                                    return;
+                                }
+                                count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback for root and tag directories
+        if ino == 1 || ino > 10 {
+            eprintln!("FUSE open: allowing directory ino={}, fh=0", ino);
             reply.opened(0, 0);
         } else {
             eprintln!("FUSE open: ENOENT for ino={}", ino);
