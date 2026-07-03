@@ -294,29 +294,51 @@ impl Filesystem for CortenFs {
 
         // File inodes are >= 10000 (Tag 0: 10002+, Tag 1: 11002+, etc.)
         if ino >= 10000 {
-            if let Some(path) = self.inode_to_path.get(&ino) {
-                let metadata = std::fs::metadata(path).ok();
-                let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
-                let mtime = metadata.and_then(|m| m.modified().ok()).unwrap_or(ts);
-                let attr = FileAttr {
-                    ino,
-                    size,
-                    blocks: (size / 512 + 1).max(1),
-                    blksize: 512,
-                    atime: ts,
-                    mtime,
-                    ctime: ts,
-                    crtime: ts,
-                    kind: FileType::RegularFile,
-                    perm: 0o644,
-                    nlink: 1,
-                    uid: 0,
-                    gid: 0,
-                    rdev: 0,
-                    flags: 0,
-                };
-                reply.attr(&ttl, &attr);
-                return;
+            // Calculate tag_id and file_index from inode
+            // Formula: 10000 + (tag_id * 1000) + file_index
+            // file_index starts at 2 (0=. 1=.. 2+=files)
+            let tag_id = ((ino - 10000) / 1000) as i64;
+            let file_index = (ino - 10000) % 1000;
+
+            // Look up tag name from tag_id
+            if let Ok(tags) = db::get_all_tags(&self.db) {
+                if let Some(tag_name) = tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()) {
+                    // Find the file at file_index in this tag
+                    if let Ok(file_tags) = db::get_all_file_tags(&self.db) {
+                        let mut count: u64 = 2;  // Start at 2 for . and ..
+                        for (file_path, _, ft_tag_name, _) in &file_tags {
+                            if *ft_tag_name == tag_name {
+                                if count == file_index as u64 {
+                                    // Found the file - get its metadata
+                                    let metadata = std::fs::metadata(file_path).ok();
+                                    let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+                                    let mtime = metadata.and_then(|m| m.modified().ok()).unwrap_or(ts);
+
+                                    let attr = FileAttr {
+                                        ino,
+                                        size,
+                                        blocks: (size / 512 + 1).max(1),
+                                        blksize: 512,
+                                        atime: ts,
+                                        mtime,
+                                        ctime: ts,
+                                        crtime: ts,
+                                        kind: FileType::RegularFile,
+                                        perm: 0o644,
+                                        nlink: 1,
+                                        uid: 0,
+                                        gid: 0,
+                                        rdev: 0,
+                                        flags: 0,
+                                    };
+                                    reply.attr(&ttl, &attr);
+                                    return;
+                                }
+                                count += 1;
+                            }
+                        }
+                    }
+                }
             }
             reply.error(ENOENT);
             return;
