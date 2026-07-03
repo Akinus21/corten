@@ -1,6 +1,6 @@
 [package]
 name = "corten"
-version = "0.0.47"
+version = "0.0.48"
 authors = ["Akinus21 <your.email@example.com>"]
 edition = "2021"
 description = "Rust-based file tagging system with a FUSE virtual filesystem, semantic tag taxonomy, and built-in AI auto-tagging."
