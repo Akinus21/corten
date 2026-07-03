@@ -85,9 +85,11 @@ impl Default for CortenFs {
 }
 
 impl Filesystem for CortenFs {
-    fn init(&mut self, _req: &fuse::Request, _config: &mut fuse::KernelConfig) -> Result<(), i32> {
+    fn init(&mut self, _req: &fuse::Request, config: &mut fuse::KernelConfig) -> Result<(), i32> {
         eprintln!("FUSE init called");
-        // FUSE3 requires init for proper handshake
+        // Set larger buffer sizes to avoid size=0 probes
+        let _ = config.set_max_write(1024 * 1024);  // 1MB max write
+        let _ = config.set_max_readahead(1024 * 1024);  // 1MB readahead
         Ok(())
     }
 
@@ -232,10 +234,12 @@ impl Filesystem for CortenFs {
             }
 
             // Iterate using actual indices for cookies
+            // Cookie is the NEXT offset to request, not the current position
             // Check reply.add() return value - false means buffer full, stop adding
             for idx in offset as usize..all_entries.len() {
                 let entry = &all_entries[idx];
-                if !reply.add(entry.0, idx as i64, entry.2, entry.3) {
+                let next_offset = idx + 1;  // Cookie is the NEXT offset to request
+                if !reply.add(entry.0, next_offset as i64, entry.2, entry.3) {
                     eprintln!("DEBUG readdir: buffer full at idx={}, stopping", idx);
                     break;
                 }
@@ -296,10 +300,12 @@ impl Filesystem for CortenFs {
             }
 
             // Iterate using actual indices for cookies
+            // Cookie is the NEXT offset to request, not the current position
             // Check reply.add() return value - false means buffer full, stop adding
             for idx in offset as usize..all_entries.len() {
                 let entry = &all_entries[idx];
-                if !reply.add(entry.0, idx as i64, entry.2, entry.3.as_str()) {
+                let next_offset = idx + 1;  // Cookie is the NEXT offset to request
+                if !reply.add(entry.0, next_offset as i64, entry.2, entry.3.as_str()) {
                     eprintln!("DEBUG readdir: buffer full at idx={}, stopping", idx);
                     break;
                 }
