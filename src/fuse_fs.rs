@@ -204,8 +204,16 @@ impl Filesystem for CortenFs {
                     self.inode_to_path.insert(file_ino, file_path.clone());
 
                     let ts = system_time_now();
-                    let actual_size = std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0);
-                    eprintln!("DEBUG lookup: returning entry for file {} with size={}", file_path, actual_size);
+                    // Use match instead of unwrap_or to avoid panicking - metadata can fail
+                    let actual_size = match std::fs::metadata(&file_path) {
+                        Ok(m) => m.len(),
+                        Err(e) => {
+                            eprintln!("DEBUG lookup: metadata() failed for {}: {}", file_path, e);
+                            0
+                        }
+                    };
+                    eprintln!("DEBUG lookup: returning entry for ino={}, size={}", file_ino, actual_size);
+                    eprintln!("DEBUG lookup: ABOUT TO CALL reply.entry() for ino={}", file_ino);
                     let attr = FileAttr {
                         ino: file_ino,
                         size: actual_size,
@@ -225,6 +233,7 @@ impl Filesystem for CortenFs {
                     };
                     let ttl = Duration::from_secs(3600);
                     reply.entry(&ttl, &attr, 0);
+                    eprintln!("DEBUG lookup: reply.entry() returned for ino={}", file_ino);
                     return;
                 }
             }
