@@ -204,9 +204,11 @@ impl Filesystem for CortenFs {
                     self.inode_to_path.insert(file_ino, file_path.clone());
 
                     let ts = system_time_now();
+                    let actual_size = std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0);
+                    eprintln!("DEBUG lookup: returning entry for file {} with size={}", file_path, actual_size);
                     let attr = FileAttr {
                         ino: file_ino,
-                        size: std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0),
+                        size: actual_size,
                         blocks: 1,
                         blksize: 512,
                         atime: ts,
