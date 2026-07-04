@@ -173,11 +173,19 @@ curl -s -X POST \
 ### If PUSH to main:
 
 1. If commit message contains `[issue]` tag: skip to step 7 (this commit came from an issue fix, proceed directly to release)
-2. Bump version (PATCH+1) in the version file (VF):
+2. IMPORTANT: Increment the version by EXACTLY 1 (e.g. 0.0.92 → 0.0.93):
 ```bash
-VERSION=$(grep '^version = ' Cargo.toml | cut -d'"' -f2)  # or appropriate file
-NEW_VERSION=$(echo "$VERSION" | awk -F. '{print $1"."$2"."$3+1}')
-sed -i "s/^version = .*/version = \"$NEW_VERSION\"/" "$VF"  # or appropriate sed for the file
+# Read current version from the version file (VF)
+VERSION=$(grep '^version = ' "$VF" | cut -d'"' -f2)  # e.g. "0.0.92"
+
+# Increment the PATCH number by 1 (last segment)
+MAJOR=$(echo "$VERSION" | cut -d. -f1)
+MINOR=$(echo "$VERSION" | cut -d. -f2)
+PATCH=$(echo "$VERSION" | cut -d. -f3)
+NEW_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"  # e.g. "0.0.93"
+
+# Update the version file (VF)
+sed -i "s/^version = .*/version = \"$NEW_VERSION\"/" "$VF"
 git add -A && git commit -m "chore: bump version to $NEW_VERSION"
 git tag "v$NEW_VERSION"
 ```
