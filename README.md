@@ -2,6 +2,8 @@
 
 A Rust-based file tagging system with FUSE virtual filesystem, semantic tag taxonomy, and built-in AI auto-tagging.
 
+<!-- re-trigger CI -->
+
 ## Quick Start
 
 ```bash
