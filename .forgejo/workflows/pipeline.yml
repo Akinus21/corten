@@ -1,12 +1,5 @@
 # =============================================================================
-# Pipeline — Thin Bootstrap for opencode Orchestration
-# =============================================================================
-#
-# This workflow is a thin caller that decides which path to run based on the
-# trigger (push to main, push to devops, issue, comment mention).
-# It passes common inputs to each reusable job.
-#
-# Trigger: push to main/devops/issue-* OR issues with bug/enhancement label
+# Pipeline — Thin orchestrator calling reusable jobs from devops-pipeline
 # =============================================================================
 
 name: Pipeline
@@ -45,12 +38,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ===========================================================================
-  # Detect — runs first, always, to determine language and version
-  # ===========================================================================
   detect:
     if: github.event_name != 'issue_comment' && github.event_name != 'pull_request_review_comment'
-    uses: ./.forgejo/workflows/detect.yml
+    uses: akinus/devops-pipeline/.forgejo/workflows/detect.yml@main
     with:
       github_server_url: ${{ env.GITHUB_SERVER_URL }}
       github_repository: ${{ env.GITHUB_REPOSITORY }}
@@ -71,13 +61,10 @@ jobs:
       github_token: ${{ secrets.GITHUB_TOKEN }}
       tap_token: ${{ secrets.TAP_TOKEN }}
 
-  # ===========================================================================
-  # Build + Test
-  # ===========================================================================
   build:
     if: github.event_name != 'issue_comment' && github.event_name != 'pull_request_review_comment'
     needs: [detect]
-    uses: ./.forgejo/workflows/build.yml
+    uses: akinus/devops-pipeline/.forgejo/workflows/build.yml@main
     with:
       github_server_url: ${{ env.GITHUB_SERVER_URL }}
       github_repository: ${{ env.GITHUB_REPOSITORY }}
@@ -102,65 +89,10 @@ jobs:
       github_token: ${{ secrets.GITHUB_TOKEN }}
       tap_token: ${{ secrets.TAP_TOKEN }}
 
-  # ===========================================================================
-  # Branch-specific jobs
-  # ===========================================================================
-
-  # --- Issue fix: create PR to devops, then tidy ---
-  issue-pr:
-    if: github.event_name == 'issues' && (contains(github.event.issue.labels.*.name, 'bug') || contains(github.event.issue.labels.*.name, 'enhancement'))
-    needs: [build]
-    uses: ./.forgejo/workflows/pr.yml
-    with:
-      github_server_url: ${{ env.GITHUB_SERVER_URL }}
-      github_repository: ${{ env.GITHUB_REPOSITORY }}
-      bot_name: ${{ env.BOT_NAME }}
-      bot_email: ${{ env.BOT_EMAIL }}
-      main_branch: ${{ env.MAIN_BRANCH }}
-      devops_branch: ${{ env.DEVOPS_BRANCH }}
-      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
-      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
-      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
-      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
-      platform: ${{ env.PLATFORM }}
-      binary_name: ${{ env.SOURCE_BIN_NAME }}
-      version_file: ${{ env.VERSION_FILE }}
-      runner_label: ${{ env.RUNNER_LABEL }}
-      container_image: ${{ env.CONTAINER_IMAGE }}
-      ISSUE_NUMBER: ${{ github.event.issue.number }}
-    secrets:
-      github_token: ${{ secrets.GITHUB_TOKEN }}
-      tap_token: ${{ secrets.TAP_TOKEN }}
-
-  issue-tidy:
-    if: github.event_name == 'issues' && (contains(github.event.issue.labels.*.name, 'bug') || contains(github.event.issue.labels.*.name, 'enhancement'))
-    needs: [issue-pr]
-    uses: ./.forgejo/workflows/tidy.yml
-    with:
-      github_server_url: ${{ env.GITHUB_SERVER_URL }}
-      github_repository: ${{ env.GITHUB_REPOSITORY }}
-      bot_name: ${{ env.BOT_NAME }}
-      bot_email: ${{ env.BOT_EMAIL }}
-      main_branch: ${{ env.MAIN_BRANCH }}
-      devops_branch: ${{ env.DEVOPS_BRANCH }}
-      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
-      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
-      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
-      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
-      platform: ${{ env.PLATFORM }}
-      binary_name: ${{ env.SOURCE_BIN_NAME }}
-      version_file: ${{ env.VERSION_FILE }}
-      runner_label: ${{ env.RUNNER_LABEL }}
-      container_image: ${{ env.CONTAINER_IMAGE }}
-    secrets:
-      github_token: ${{ secrets.GITHUB_TOKEN }}
-      tap_token: ${{ secrets.TAP_TOKEN }}
-
-  # --- Push to main: release + bottles + formula + tidy ---
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.MAIN_BRANCH || 'refs/heads/main' && github.event.head_commit.message != ''
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [build]
-    uses: ./.forgejo/workflows/release.yml
+    uses: akinus/devops-pipeline/.forgejo/workflows/release.yml@main
     with:
       github_server_url: ${{ env.GITHUB_SERVER_URL }}
       github_repository: ${{ env.GITHUB_REPOSITORY }}
@@ -186,9 +118,9 @@ jobs:
       tap_token: ${{ secrets.TAP_TOKEN }}
 
   bottles:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.MAIN_BRANCH || 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [release]
-    uses: ./.forgejo/workflows/bottles.yml
+    uses: akinus/devops-pipeline/.forgejo/workflows/bottles.yml@main
     with:
       github_server_url: ${{ env.GITHUB_SERVER_URL }}
       github_repository: ${{ env.GITHUB_REPOSITORY }}
@@ -214,9 +146,9 @@ jobs:
       tap_token: ${{ secrets.TAP_TOKEN }}
 
   formula:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.MAIN_BRANCH || 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [bottles]
-    uses: ./.forgejo/workflows/formula.yml
+    uses: akinus/devops-pipeline/.forgejo/workflows/formula.yml@main
     with:
       github_server_url: ${{ env.GITHUB_SERVER_URL }}
       github_repository: ${{ env.GITHUB_REPOSITORY }}
@@ -243,10 +175,10 @@ jobs:
       github_token: ${{ secrets.GITHUB_TOKEN }}
       tap_token: ${{ secrets.TAP_TOKEN }}
 
-  main-tidy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.MAIN_BRANCH || 'refs/heads/main'
+  tidy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [formula]
-    uses: ./.forgejo/workflows/tidy.yml
+    uses: akinus/devops-pipeline/.forgejo/workflows/tidy.yml@main
     with:
       github_server_url: ${{ env.GITHUB_SERVER_URL }}
       github_repository: ${{ env.GITHUB_REPOSITORY }}
@@ -267,11 +199,35 @@ jobs:
       github_token: ${{ secrets.GITHUB_TOKEN }}
       tap_token: ${{ secrets.TAP_TOKEN }}
 
-  # --- Push to devops WITH [issue]: PR to main ---
-  devops-issue-pr:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.DEVOPS_BRANCH || 'refs/heads/devops' && contains(github.event.head_commit.message, '[issue]')
+  issue-pr:
+    if: github.event_name == 'issues' && (contains(github.event.issue.labels.*.name, 'bug') || contains(github.event.issue.labels.*.name, 'enhancement'))
     needs: [build]
-    uses: ./.forgejo/workflows/pr.yml
+    uses: akinus/devops-pipeline/.forgejo/workflows/pr.yml@main
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  devops-pr:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/devops' && contains(github.event.head_commit.message, '[issue]')
+    needs: [build]
+    uses: akinus/devops-pipeline/.forgejo/workflows/pr.yml@main
     with:
       github_server_url: ${{ env.GITHUB_SERVER_URL }}
       github_repository: ${{ env.GITHUB_REPOSITORY }}
@@ -293,54 +249,24 @@ jobs:
       github_token: ${{ secrets.GITHUB_TOKEN }}
       tap_token: ${{ secrets.TAP_TOKEN }}
 
-  devops-issue-tidy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.DEVOPS_BRANCH || 'refs/heads/devops' && contains(github.event.head_commit.message, '[issue]')
-    needs: [devops-issue-pr]
-    uses: ./.forgejo/workflows/tidy.yml
-    with:
-      github_server_url: ${{ env.GITHUB_SERVER_URL }}
-      github_repository: ${{ env.GITHUB_REPOSITORY }}
-      bot_name: ${{ env.BOT_NAME }}
-      bot_email: ${{ env.BOT_EMAIL }}
-      main_branch: ${{ env.MAIN_BRANCH }}
-      devops_branch: ${{ env.DEVOPS_BRANCH }}
-      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
-      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
-      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
-      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
-      platform: ${{ env.PLATFORM }}
-      binary_name: ${{ env.SOURCE_BIN_NAME }}
-      version_file: ${{ env.VERSION_FILE }}
-      runner_label: ${{ env.RUNNER_LABEL }}
-      container_image: ${{ env.CONTAINER_IMAGE }}
-    secrets:
-      github_token: ${{ secrets.GITHUB_TOKEN }}
-      tap_token: ${{ secrets.TAP_TOKEN }}
-
-  # --- Push to devops WITHOUT [issue]: auto-merge to main ---
   devops-merge:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.DEVOPS_BRANCH || 'refs/heads/devops' && !contains(github.event.head_commit.message, '[issue]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/devops' && !contains(github.event.head_commit.message, '[issue]')
     needs: [build]
     runs-on: ${{ env.RUNNER_LABEL }}
     container: ${{ env.CONTAINER_IMAGE }}
     steps:
-      - name: Fetch latest main
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Auto-merge devops to main
         run: |
           set -euo pipefail
           git fetch origin main
-      - name: Checkout main
-        run: |
-          set -euo pipefail
           git checkout main
-      - name: Merge devops into main
-        env:
-          GIT_SSH_COMMAND: ssh -i /home/akinus/.ssh/github -o StrictHostKeyChecking=no
-        run: |
-          set -euo pipefail
           git merge --no-ff origin/devops
-          git push origin main
+          GIT_SSH_COMMAND="ssh -i /home/akinus/.ssh/github -o StrictHostKeyChecking=no" git push origin main
 
-  # --- @forgejo-actions mention: operate on command ---
   mention:
     if: github.event_name == 'issue_comment' || github.event_name == 'pull_request_review_comment'
     runs-on: ${{ env.RUNNER_LABEL }}
@@ -366,5 +292,4 @@ jobs:
           set -euo pipefail
           ISSUE_NUM="${{ github.event.issue.number }}"
           PR_NUM="${{ github.event.pull_request.number }}"
-          echo "Processing @forgejo-actions command on issue #$ISSUE_NUM / PR #$PR_NUM"
           opencode run "The user mentioned @forgejo-actions in a comment on issue #$ISSUE_NUM (PR #$PR_NUM). Their command was: ${{ github.event.comment.body }}. Execute this command. After completing, post a reply comment on the issue/PR summarizing what you did."
