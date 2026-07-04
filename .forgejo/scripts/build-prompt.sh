@@ -200,9 +200,9 @@ ARTIFACT="dist/index.js"
 pip install build && python -m build
 ARTIFACT="dist/"
 ```
-4. Generate release notes via opencode:
-```
-opencode run "Write 3-5 bullet points summarizing the changes in the last 30 commits. Output ONLY the bullet points, nothing else. Save to /tmp/notes.txt."
+4. Generate release notes:
+```bash
+git log --oneline -30 > /tmp/notes.txt
 ```
 5. Create release via API:
 ```bash
