@@ -63,4 +63,4 @@ jobs:
       - name: Run opencode
         run: |
           set -euo pipefail
-          opencode run "$(cat /tmp/pipeline_prompt.md)"
+          opencode run --auto "$(cat /tmp/pipeline_prompt.md)"
