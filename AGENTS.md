@@ -1,106 +1,161 @@
-# Pipeline Orchestration (opencode)
+# Pipeline Orchestration
 
-opencode is the orchestrator. The workflow YAML is a thin bootstrap that passes context; opencode does everything else.
+opencode is the CI/CD orchestrator. The workflow YAML is a thin bootstrap that runs this script; opencode does everything else.
 
-## Trigger
+## Repo-Specific Instructions
+
+**READ THIS FILE FIRST** after checking out the code. This file may contain overrides or additions specific to this repo.
+
+---
+
+## Triggers
 
 - **Push** to `main`, `devops`, or `issue-*`
 - **Issues** with `bug` or `enhancement` label (opened or labeled)
+- **@forgejo-actions** mention in issue/PR comments
 
-## What opencode Does
+---
 
-### Detect Language
+## Step 1: Read AGENTS.md
 
-Check for `Cargo.toml` (rust), `go.mod` (go), `package.json` (node), `pyproject.toml`/`setup.py` (python). Set `LANG`, `BIN`, `VERSION`.
+After checking out the code, READ THIS FILE. If it contains custom instructions, follow them.
 
-### Build + Test (with AI-fix on failure)
+---
 
-Run build, save output to `/tmp/build.log`:
-- rust: `cargo build --release && cargo test --release`
-- go: `go build ./... && go test ./...`
-- node: `npm ci && npm test`
-- python: `pip install -e . -q && python -m pytest`
-- other: `echo "No build configured"`
+## Step 2: Detect Language
 
-If build fails, run opencode to fix (up to 3 iterations):
+Set these variables based on what files exist:
+- Rust: `Cargo.toml` → `LANG=rust`, `BIN=name from Cargo.toml`, `VF=Cargo.toml`
+- Go: `go.mod` → `LANG=go`, `BIN=module name`, `VF=go.mod`
+- Node: `package.json` → `LANG=node`, `BIN=name from package.json`, `VF=package.json`
+- Python: `pyproject.toml` → `LANG=python`, `BIN=name`, `VF=pyproject.toml`
+- Other: → `LANG=other`, `BIN=unknown`, `VF=`
+
+---
+
+## Step 3: Build + Test
+
+Run the appropriate command:
+- Rust: `cargo build --release && cargo test --release`
+- Go: `go build ./... && go test ./...`
+- Node: `npm ci && npm test`
+- Python: `pip install -e . -q && python -m pytest`
+- Other: `echo "No build configured"`
+
+**If build fails:** Run opencode to fix (up to 3 times):
 ```
-opencode run "Fix the build error in /tmp/build.log. Read the source code, make the minimal fix, run the build again to confirm."
+opencode run "Fix the build error in /tmp/build.log. Read the source code, make the minimal fix, run the build again."
 ```
+After each fix, commit: `git add -A && git commit -m "fix(ci): iteration N"`
 
-Commit each fix: `git add -A && git commit -m "fix(ci): AI build-fix iteration N"`
+---
 
-### Branch-Specific Action
+## Step 4: Branch-Specific Action
 
-**If issue with bug/enhancement label (opened or labeled):**
+### Issue with bug/enhancement label
 1. `git checkout -b issue-N devops`
-2. Implement the fix for the issue
-3. Verify build+test pass (use AI-fix loop if needed)
+2. Run opencode to implement the fix
+3. Verify build+test pass
 4. `git push -u origin issue-N`
 5. Create PR to devops via API
 6. Exit 0
 
-**If push to main:**
-Full release pipeline runs:
-1. If commit message contains `[issue]` tag: skip issue-fix PR creation (commit came from an issue fix)
-2. Bump version: PATCH+1 in version file
-3. `git add -A && git commit -m "chore: bump version to N"`
-4. Build release artifact to `dist/`
-5. Generate release notes via opencode from `git log --oneline -30`
-6. Create release via API with tag `vN` and notes
-7. Upload artifact to release
-8. If rust/go: build x86_64+arm64 bottles, pack as `.tar.gz`, upload
-9. If `BREW_TAP_ENABLED=true`: render Formula/, commit+push, sync to tap repo
-10. Run tidy
+### Push to main
+1. If commit has `[issue]` tag: skip to tidy (came from issue fix)
+2. **Bump version by exactly 1** (e.g. 0.0.92 → 0.0.93):
+   - Read current version from VF
+   - Parse MAJOR.MINOR.PATCH
+   - NEW_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+   - Update VF with new version
+   - `git add -A && git commit -m "chore: bump version to $NEW_VERSION"`
+   - `git tag "v$NEW_VERSION"`
+3. Build release artifact
+4. `git log --oneline -30 > /tmp/notes.txt`
+5. Create release via API (tag vN, body from notes.txt)
+6. Upload artifact to release
+7. If rust/go AND BREW_TAP_ENABLED=true: build bottles (x86_64 + arm64), pack, shasum, upload
+8. If BREW_TAP_ENABLED=true: update Formula/ with new version + shas, push to tap repo
+9. Run tidy
+10. Exit 0
 
-**If push to devops WITH `[issue]` in commit message:**
-1. Build+test (must pass)
-2. Create PR to main via API (human review needed)
+### Push to devops with `[issue]`
+1. Build+test must pass
+2. Create PR to main via API
 3. Run tidy
 4. Exit 0
 
-**If push to devops WITHOUT `[issue]` (trusted direct push):**
-1. Build+test (must pass)
-2. Fetch latest main
-3. Merge devops into main: `git checkout main && git merge --no-ff origin/devops && git push origin main`
-4. The main pipeline fires automatically and runs release/bottles/formula/tidy
+### Push to devops without `[issue]` (trusted)
+1. Build+test must pass
+2. Fetch main: `git fetch origin main`
+3. Merge: `git checkout main && git merge --no-ff origin/devops && git push origin main`
+4. (Main pipeline fires automatically for release)
 5. Run tidy
 6. Exit 0
 
-### Tidy
+### @forgejo-actions mention
+1. Parse command from comment body
+2. Execute the requested action
+3. Post reply comment
+4. Exit 0
+
+---
+
+## Git Setup (REQUIRED before any git operation)
+
+```bash
+git config --global user.email "$BOT_EMAIL"
+git config --global user.name "$BOT_NAME"
+```
+
+When pushing with SSH:
+```bash
+export GIT_SSH_COMMAND="ssh -i /home/akinus/.ssh/github -o StrictHostKeyChecking=no"
+```
+
+---
+
+## API Reference
+
+Base: `$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY`
+Auth: `-H "Authorization: token $GITHUB_TOKEN"`
+
+| Action | Command |
+|--------|---------|
+| Create release | `POST /releases` with `{"tag_name":"vN","name":"vN","body":"..."}` |
+| Upload asset | `POST /releases/tags/vN/assets?name=FILENAME` with binary body |
+| Create PR | `POST /pulls` with `{"head":"SRC","base":"DST","title":"..."}` |
+| Delete branch | `DELETE /branches/NAME` |
+| Post comment | `POST /issues/N/comments` with `{"body":"..."}` |
+
+---
+
+## Bottle Building (rust/go only, when BREW_TAP_ENABLED=true)
+
+1. Build: `cargo build --release --target x86_64-unknown-linux-gnu` (and arm64)
+2. Create dir: `mkdir -p /tmp/bottles/$NAME/$VERSION/bin`
+3. Copy binary to that dir
+4. Pack: `tar czf /tmp/NAME-VERSION.x86_64.bottle.tar.gz -C /tmp/bottles/NAME/VERSION .`
+5. Shasum: `shasum -a 256 /tmp/*.bottle.tar.gz`
+6. Upload to release assets
+
+---
+
+## Homebrew Formula (when BREW_TAP_ENABLED=true)
+
+1. Clone tap repo: `git clone https://$TAP_TOKEN@forge.akinus21.com/$BREW_TAP_REPO.git /tmp/tap`
+2. Update Formula/ file with new version and bottle shas
+3. Commit and push: `git push https://$TAP_TOKEN@forge.akinus21.com/$BREW_TAP_REPO.git main`
+
+---
+
+## Tidy
 
 - Delete orphaned issue branches whose issues are closed
 - Mark stale bug/enhancement issues (no activity in 30 days)
 
-## Git
+---
 
-```
-GIT_SSH_COMMAND="ssh -i /home/akinus/.ssh/github -o StrictHostKeyChecking=no"
-git config user.name "$BOT_NAME"
-git config user.email "$BOT_EMAIL"
-```
+## Exit Codes
 
-No skip marker needed — the thin bootstrap runs opencode inside a single job; recursion is impossible.
-
-## API
-
-Base: `$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY`
-Use `github.token` for in-repo ops. For homebrew tap: `TAP_TOKEN` env var.
-
-## Artifact Paths
-
-- rust: `target/release/$BIN`
-- go: `dist/$BIN`
-- node: `dist/index.js`
-- python: `dist/*.whl` or `dist/*.tar.gz`
-
-## Bottle Layout
-
-```
-$BOTTLE_NAME/$VERSION/bin/$BIN
-```
-Tar: `tar czf /tmp/$NAME-$VERSION.$ARCH.bottle.tar.gz $BOTTLE_NAME`
-
-## Exit
-
-- Success: `exit 0`
-- Unrecoverable / AI-fix exhausted: `exit 1`
+- `0` = success
+- `1` = unrecoverable / AI-fix exhausted
