@@ -104,6 +104,22 @@ When pushing with SSH:
 export GIT_SSH_COMMAND="ssh -i /home/akinus/.ssh/github -o StrictHostKeyChecking=no"
 ```
 
+## FIRST: Read AGENTS.md for Repo-Specific Instructions
+
+Before doing ANYTHING else, run this command to read repo-specific instructions:
+
+```bash
+cat AGENTS.md
+```
+
+AGENTS.md may contain:
+- Custom build/test commands specific to this repo
+- Per-repo environment variables or secrets
+- Special handling instructions for this specific project
+- Override instructions for any step below
+
+If AGENTS.md exists and contains instructions, FOLLOW THEM. They take precedence over the generic instructions below.
+
 ## Detect Language
 
 Detect the project language and set these variables:
