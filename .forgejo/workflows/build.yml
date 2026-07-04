@@ -1,0 +1,149 @@
+on: workflow_call
+
+inputs:
+  binary_name:
+    type: string
+    default: ''
+  version_file:
+    type: string
+    default: ''
+  runner_label:
+    type: string
+    default: rust-ci
+  container_image:
+    type: string
+    default: ''
+  github_token:
+    type: string
+    required: true
+  tap_token:
+    type: string
+    required: false
+  github_server_url:
+    type: string
+    default: ${{ github.server_url }}
+  github_repository:
+    type: string
+    default: ${{ github.repository }}
+  bot_name:
+    type: string
+    default: ${{ vars.BOT_NAME || 'devops-bot' }}
+  bot_email:
+    type: string
+    default: ${{ vars.BOT_EMAIL || 'devops-bot@akinus21.com' }}
+  main_branch:
+    type: string
+    default: ${{ vars.MAIN_BRANCH || 'main' }}
+  devops_branch:
+    type: string
+    default: ${{ vars.DEVOPS_BRANCH || 'devops' }}
+  brew_tap_enabled:
+    type: string
+    default: ${{ vars.BREW_TAP_ENABLED || 'false' }}
+  brew_tap_repo:
+    type: string
+    default: ${{ vars.BREW_TAP_REPO || '' }}
+  brew_tap_branch:
+    type: string
+    default: ${{ vars.BREW_TAP_BRANCH || 'main' }}
+  source_bin_name:
+    type: string
+    default: ''
+  platform:
+    type: string
+    default: ${{ vars.PLATFORM || 'forgejo' }}
+  LANG:
+    type: string
+    default: ''
+  BIN:
+    type: string
+    default: ''
+  VERSION:
+    type: string
+    default: ''
+  VF:
+    type: string
+    default: ''
+
+env:
+  GITHUB_TOKEN: ${{ inputs.github_token }}
+  GITHUB_SERVER_URL: ${{ inputs.github_server_url }}
+  GITHUB_REPOSITORY: ${{ inputs.github_repository }}
+  BOT_NAME: ${{ inputs.bot_name }}
+  BOT_EMAIL: ${{ inputs.bot_email }}
+  MAIN_BRANCH: ${{ inputs.main_branch }}
+  DEVOPS_BRANCH: ${{ inputs.devops_branch }}
+  BREW_TAP_ENABLED: ${{ inputs.brew_tap_enabled }}
+  BREW_TAP_REPO: ${{ inputs.brew_tap_repo }}
+  BREW_TAP_BRANCH: ${{ inputs.brew_tap_branch }}
+  PLATFORM: ${{ inputs.platform }}
+  LANG: ${{ inputs.LANG }}
+  BIN: ${{ inputs.BIN }}
+  VERSION: ${{ inputs.VERSION }}
+  VF: ${{ inputs.VF }}
+
+secrets:
+  github_token:
+    required: true
+  tap_token:
+    required: false
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner_label }}
+    container: ${{ inputs.container_image }}
+    continue-on-error: true
+    outputs:
+      BUILD_ARTIFACT: ${{ env.BUILD_ARTIFACT }}
+      BUILD_SUCCESS: ${{ env.BUILD_SUCCESS }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.github_token }}
+
+      - name: Build and test project
+        id: build
+        run: |
+          set -euo pipefail
+
+          BUILD_PROMPT="Build and test this $LANG project.
+
+          Binary name: $BIN
+          Version: $VERSION
+
+          Run the appropriate build:
+          - rust: cargo build --release && cargo test --release
+          - go: go build ./... && go test ./...
+          - node: npm ci && npm test
+          - python: pip install -e . -q && python -m pytest
+
+          Save output to /tmp/build.log. If build fails, run:
+          opencode run \"Fix the build error in /tmp/build.log. Read source code, make minimal fix, re-run build.\"
+
+          After successful build, set:
+          echo \"BUILD_ARTIFACT=<path to binary>\" >> \$GITHUB_OUTPUT
+          echo \"BUILD_SUCCESS=true\" >> \$GITHUB_OUTPUT
+
+          The binary is at: $BUILD_ARTIFACT"
+
+          opencode run "$BUILD_PROMPT"
+
+          # Source output if available
+          if [ -f /tmp/build-output.txt ]; then
+            source /tmp/build-output.txt
+          fi
+
+          # Ensure outputs are set
+          {
+            echo "BUILD_ARTIFACT=${BUILD_ARTIFACT:-}"
+            echo "BUILD_SUCCESS=${BUILD_SUCCESS:-false}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check build result
+        if: env.BUILD_SUCCESS != 'true'
+        run: |
+          set -euo pipefail
+          echo "Build failed. Check logs."
+          exit 1

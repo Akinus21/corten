@@ -1,5 +1,12 @@
 # =============================================================================
-# Pipeline — Thin Bootstrap (calls reusable template)
+# Pipeline — Thin Bootstrap for opencode Orchestration
+# =============================================================================
+#
+# This workflow is a thin caller that decides which path to run based on the
+# trigger (push to main, push to devops, issue, comment mention).
+# It passes common inputs to each reusable job.
+#
+# Trigger: push to main/devops/issue-* OR issues with bug/enhancement label
 # =============================================================================
 
 name: Pipeline
@@ -14,14 +21,350 @@ on:
   pull_request_review_comment:
     types: [created]
 
+env:
+  GITHUB_TOKEN:    ${{ github.token }}
+  GITHUB_SERVER_URL: ${{ github.server_url }}
+  GITHUB_REPOSITORY: ${{ github.repository }}
+  BOT_NAME:       ${{ vars.BOT_NAME || 'devops-bot' }}
+  BOT_EMAIL:      ${{ vars.BOT_EMAIL || 'devops-bot@akinus21.com' }}
+  MAIN_BRANCH:    ${{ vars.MAIN_BRANCH || 'main' }}
+  DEVOPS_BRANCH:  ${{ vars.DEVOPS_BRANCH || 'devops' }}
+  ISSUE_BRANCH_PREFIX: ${{ vars.ISSUE_BRANCH_PREFIX || 'issue-' }}
+  BREW_TAP_ENABLED: ${{ vars.BREW_TAP_ENABLED || 'false' }}
+  BREW_TAP_REPO:  ${{ vars.BREW_TAP_REPO || '' }}
+  BREW_TAP_BRANCH: ${{ vars.BREW_TAP_BRANCH || 'main' }}
+  SOURCE_BIN_NAME: ${{ vars.SOURCE_BIN_NAME || '' }}
+  VERSION_FILE:   ${{ vars.VERSION_FILE || '' }}
+  PLATFORM:       ${{ vars.PLATFORM || 'forgejo' }}
+  OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || '' }}
+  RUNNER_LABEL:   ${{ vars.RUNNER_LABEL || 'rust-ci' }}
+  CONTAINER_IMAGE: ${{ vars.CONTAINER_IMAGE || '' }}
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  pipeline:
-    uses: akinus/devops-pipeline/.forgejo/workflows/level-pipeline.reusable.yml@main
+  # ===========================================================================
+  # Detect — runs first, always, to determine language and version
+  # ===========================================================================
+  detect:
+    if: github.event_name != 'issue_comment' && github.event_name != 'pull_request_review_comment'
+    uses: ./.forgejo/workflows/detect.yml
     with:
-      binary_name: corten
-      version_file: ''
-      runner_label: ${{ vars.RUNNER_LABEL || 'rust-ci' }}
-      container_image: ${{ vars.CONTAINER_IMAGE || '' }}
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
     secrets:
-      github_token: ${{ github.token }}
+      github_token: ${{ secrets.GITHUB_TOKEN }}
       tap_token: ${{ secrets.TAP_TOKEN }}
+
+  # ===========================================================================
+  # Build + Test
+  # ===========================================================================
+  build:
+    if: github.event_name != 'issue_comment' && github.event_name != 'pull_request_review_comment'
+    needs: [detect]
+    uses: ./.forgejo/workflows/build.yml
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+      LANG: ${{ needs.detect.outputs.LANG }}
+      BIN: ${{ needs.detect.outputs.BIN }}
+      VERSION: ${{ needs.detect.outputs.VERSION }}
+      VF: ${{ needs.detect.outputs.VF }}
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  # ===========================================================================
+  # Branch-specific jobs
+  # ===========================================================================
+
+  # --- Issue fix: create PR to devops, then tidy ---
+  issue-pr:
+    if: github.event_name == 'issues' && (contains(github.event.issue.labels.*.name, 'bug') || contains(github.event.issue.labels.*.name, 'enhancement'))
+    needs: [build]
+    uses: ./.forgejo/workflows/pr.yml
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  issue-tidy:
+    if: github.event_name == 'issues' && (contains(github.event.issue.labels.*.name, 'bug') || contains(github.event.issue.labels.*.name, 'enhancement'))
+    needs: [issue-pr]
+    uses: ./.forgejo/workflows/tidy.yml
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  # --- Push to main: release + bottles + formula + tidy ---
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.MAIN_BRANCH || 'refs/heads/main' && github.event.head_commit.message != ''
+    needs: [build]
+    uses: ./.forgejo/workflows/release.yml
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+      LANG: ${{ needs.build.outputs.LANG }}
+      BIN: ${{ needs.build.outputs.BIN }}
+      VERSION: ${{ needs.build.outputs.VERSION }}
+      BUILD_ARTIFACT: ${{ needs.build.outputs.BUILD_ARTIFACT }}
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  bottles:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.MAIN_BRANCH || 'refs/heads/main'
+    needs: [release]
+    uses: ./.forgejo/workflows/bottles.yml
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+      LANG: ${{ needs.build.outputs.LANG }}
+      BIN: ${{ needs.build.outputs.BIN }}
+      VERSION: ${{ needs.release.outputs.VERSION }}
+      RELEASE_TAG: ${{ needs.release.outputs.RELEASE_TAG }}
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  formula:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.MAIN_BRANCH || 'refs/heads/main'
+    needs: [bottles]
+    uses: ./.forgejo/workflows/formula.yml
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+      LANG: ${{ needs.build.outputs.LANG }}
+      BIN: ${{ needs.build.outputs.BIN }}
+      VERSION: ${{ needs.release.outputs.VERSION }}
+      RELEASE_TAG: ${{ needs.release.outputs.RELEASE_TAG }}
+      BOTTLE_SHA_X86: ${{ needs.bottles.outputs.BOTTLE_SHA_X86 }}
+      BOTTLE_SHA_ARM64: ${{ needs.bottles.outputs.BOTTLE_SHA_ARM64 }}
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  main-tidy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.MAIN_BRANCH || 'refs/heads/main'
+    needs: [formula]
+    uses: ./.forgejo/workflows/tidy.yml
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  # --- Push to devops WITH [issue]: PR to main ---
+  devops-issue-pr:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.DEVOPS_BRANCH || 'refs/heads/devops' && contains(github.event.head_commit.message, '[issue]')
+    needs: [build]
+    uses: ./.forgejo/workflows/pr.yml
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+      ISSUE_NUMBER: ''
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  devops-issue-tidy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.DEVOPS_BRANCH || 'refs/heads/devops' && contains(github.event.head_commit.message, '[issue]')
+    needs: [devops-issue-pr]
+    uses: ./.forgejo/workflows/tidy.yml
+    with:
+      github_server_url: ${{ env.GITHUB_SERVER_URL }}
+      github_repository: ${{ env.GITHUB_REPOSITORY }}
+      bot_name: ${{ env.BOT_NAME }}
+      bot_email: ${{ env.BOT_EMAIL }}
+      main_branch: ${{ env.MAIN_BRANCH }}
+      devops_branch: ${{ env.DEVOPS_BRANCH }}
+      brew_tap_enabled: ${{ env.BREW_TAP_ENABLED }}
+      brew_tap_repo: ${{ env.BREW_TAP_REPO }}
+      brew_tap_branch: ${{ env.BREW_TAP_BRANCH }}
+      source_bin_name: ${{ env.SOURCE_BIN_NAME }}
+      platform: ${{ env.PLATFORM }}
+      binary_name: ${{ env.SOURCE_BIN_NAME }}
+      version_file: ${{ env.VERSION_FILE }}
+      runner_label: ${{ env.RUNNER_LABEL }}
+      container_image: ${{ env.CONTAINER_IMAGE }}
+    secrets:
+      github_token: ${{ secrets.GITHUB_TOKEN }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
+
+  # --- Push to devops WITHOUT [issue]: auto-merge to main ---
+  devops-merge:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/' && vars.DEVOPS_BRANCH || 'refs/heads/devops' && !contains(github.event.head_commit.message, '[issue]')
+    needs: [build]
+    runs-on: ${{ env.RUNNER_LABEL }}
+    container: ${{ env.CONTAINER_IMAGE }}
+    steps:
+      - name: Fetch latest main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+      - name: Checkout main
+        run: |
+          set -euo pipefail
+          git checkout main
+      - name: Merge devops into main
+        env:
+          GIT_SSH_COMMAND: ssh -i /home/akinus/.ssh/github -o StrictHostKeyChecking=no
+        run: |
+          set -euo pipefail
+          git merge --no-ff origin/devops
+          git push origin main
+
+  # --- @forgejo-actions mention: operate on command ---
+  mention:
+    if: github.event_name == 'issue_comment' || github.event_name == 'pull_request_review_comment'
+    runs-on: ${{ env.RUNNER_LABEL }}
+    container: ${{ env.CONTAINER_IMAGE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Preflight opencode
+        run: |
+          command -v opencode >/dev/null 2>&1 || { echo '::error::opencode not on PATH'; exit 1; }
+      - name: Check for mention
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          if ! echo "$COMMENT_BODY" | grep -q '@forgejo-actions'; then
+            echo "No @forgejo-actions mention — exiting"
+            exit 0
+          fi
+      - name: Run opencode command
+        run: |
+          set -euo pipefail
+          ISSUE_NUM="${{ github.event.issue.number }}"
+          PR_NUM="${{ github.event.pull_request.number }}"
+          echo "Processing @forgejo-actions command on issue #$ISSUE_NUM / PR #$PR_NUM"
+          opencode run "The user mentioned @forgejo-actions in a comment on issue #$ISSUE_NUM (PR #$PR_NUM). Their command was: ${{ github.event.comment.body }}. Execute this command. After completing, post a reply comment on the issue/PR summarizing what you did."

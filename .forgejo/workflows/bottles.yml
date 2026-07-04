@@ -1,0 +1,151 @@
+on: workflow_call
+
+inputs:
+  binary_name:
+    type: string
+    default: ''
+  version_file:
+    type: string
+    default: ''
+  runner_label:
+    type: string
+    default: rust-ci
+  container_image:
+    type: string
+    default: ''
+  github_token:
+    type: string
+    required: true
+  tap_token:
+    type: string
+    required: false
+  github_server_url:
+    type: string
+    default: ${{ github.server_url }}
+  github_repository:
+    type: string
+    default: ${{ github.repository }}
+  bot_name:
+    type: string
+    default: ${{ vars.BOT_NAME || 'devops-bot' }}
+  bot_email:
+    type: string
+    default: ${{ vars.BOT_EMAIL || 'devops-bot@akinus21.com' }}
+  main_branch:
+    type: string
+    default: ${{ vars.MAIN_BRANCH || 'main' }}
+  devops_branch:
+    type: string
+    default: ${{ vars.DEVOPS_BRANCH || 'devops' }}
+  brew_tap_enabled:
+    type: string
+    default: ${{ vars.BREW_TAP_ENABLED || 'false' }}
+  brew_tap_repo:
+    type: string
+    default: ${{ vars.BREW_TAP_REPO || '' }}
+  brew_tap_branch:
+    type: string
+    default: ${{ vars.BREW_TAP_BRANCH || 'main' }}
+  source_bin_name:
+    type: string
+    default: ''
+  platform:
+    type: string
+    default: ${{ vars.PLATFORM || 'forgejo' }}
+  LANG:
+    type: string
+    default: ''
+  BIN:
+    type: string
+    default: ''
+  VERSION:
+    type: string
+    default: ''
+  RELEASE_TAG:
+    type: string
+    default: ''
+
+env:
+  GITHUB_TOKEN: ${{ inputs.github_token }}
+  GITHUB_SERVER_URL: ${{ inputs.github_server_url }}
+  GITHUB_REPOSITORY: ${{ inputs.github_repository }}
+  BOT_NAME: ${{ inputs.bot_name }}
+  BOT_EMAIL: ${{ inputs.bot_email }}
+  MAIN_BRANCH: ${{ inputs.main_branch }}
+  DEVOPS_BRANCH: ${{ inputs.devops_branch }}
+  BREW_TAP_ENABLED: ${{ inputs.brew_tap_enabled }}
+  BREW_TAP_REPO: ${{ inputs.brew_tap_repo }}
+  BREW_TAP_BRANCH: ${{ inputs.brew_tap_branch }}
+  PLATFORM: ${{ inputs.platform }}
+  LANG: ${{ inputs.LANG }}
+  BIN: ${{ inputs.BIN }}
+  VERSION: ${{ inputs.VERSION }}
+  RELEASE_TAG: ${{ inputs.RELEASE_TAG }}
+
+secrets:
+  github_token:
+    required: true
+  tap_token:
+    required: false
+
+jobs:
+  bottles:
+    runs-on: ${{ inputs.runner_label }}
+    container: ${{ inputs.container_image }}
+    outputs:
+      BOTTLE_SHA_X86: ${{ env.BOTTLE_SHA_X86 }}
+      BOTTLE_SHA_ARM64: ${{ env.BOTTLE_SHA_ARM64 }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.github_token }}
+
+      - name: Check language support
+        id: lang_check
+        run: |
+          set -euo pipefail
+          if [ "$LANG" != "rust" ] && [ "$LANG" != "go" ]; then
+            echo "Bottles only supported for rust/go projects. Skipping."
+            echo "BOTTLE_SHA_X86=skipped" >> "$GITHUB_OUTPUT"
+            echo "BOTTLE_SHA_ARM64=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+      - name: Build bottles
+        if: steps.lang_check.outputs.BOTTLE_SHA_X86 != 'skipped'
+        run: |
+          set -euo pipefail
+
+          BOTTLES_PROMPT="Build bottles for $BIN ($LANG project) v$VERSION.
+
+          1. Build for x86_64:
+             - rust: cargo build --release --target x86_64-unknown-linux-gnu
+             - go: CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o dist/$BIN
+          2. Build for arm64:
+             - rust: cargo build --release --target aarch64-unknown-linux-gnu
+             - go: CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -o dist/$BIN
+          3. Create bottle directory:
+             mkdir -p /tmp/bottles/$BIN/$VERSION/bin
+             cp dist/$BIN /tmp/bottles/$BIN/$VERSION/bin/
+          4. Pack:
+             tar czf /tmp/$BIN-$VERSION.x86_64.bottle.tar.gz -C /tmp/bottles/$BIN/$VERSION .
+             tar czf /tmp/$BIN-$VERSION.arm64.bottle.tar.gz -C /tmp/bottles/$BIN/$VERSION .
+          5. SHA:
+             echo \"BOTTLE_SHA_X86=\$(shasum -a 256 /tmp/$BIN-\$VERSION.x86_64.bottle.tar.gz | cut -d' ' -f1)\" >> \$GITHUB_OUTPUT
+             echo \"BOTTLE_SHA_ARM64=\$(shasum -a 256 /tmp/$BIN-\$VERSION.arm64.bottle.tar.gz | cut -d' ' -f1)\" >> \$GITHUB_OUTPUT
+          6. Upload both bottles to the release at $GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG"
+
+          opencode run "$BOTTLES_PROMPT"
+
+          # Source output if available
+          if [ -f /tmp/bottles-output.txt ]; then
+            source /tmp/bottles-output.txt
+          fi
+
+          # Ensure outputs are set
+          {
+            echo "BOTTLE_SHA_X86=${BOTTLE_SHA_X86:-}"
+            echo "BOTTLE_SHA_ARM64=${BOTTLE_SHA_ARM64:-}"
+          } >> "$GITHUB_OUTPUT"
