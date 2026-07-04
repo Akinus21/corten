@@ -36,7 +36,7 @@ Set these variables based on what files exist:
 ## Step 3: Build + Test
 
 Run the appropriate command:
-- Rust: `cargo build --release && cargo test --release`
+- Rust: `cargo build --release --features fuse && cargo test --release` **NOTE: THIS APP MUST BE BUILT WITH THE FUSE FEATURES ENABLED**
 - Go: `go build ./... && go test ./...`
 - Node: `npm ci && npm test`
 - Python: `pip install -e . -q && python -m pytest`
