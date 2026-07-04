@@ -1,5 +1,4 @@
 use crate::db::{self, get_db_path};
-use crate::suggest;
 use std::path::Path;
 
 #[cfg(feature = "fuse")]
@@ -56,27 +55,20 @@ pub fn cmd_mount() {
         .to_string_lossy()
         .to_string();
 
-    if std::path::Path::new(&mount_path).exists() {
-        #[cfg(feature = "fuse")]
-        {
-            match fuse_fs::mount_filesystem(&mount_path) {
-                Ok(()) => {
-                    println!("Mounting filesystem at {}...", mount_path);
-                }
-                Err(e) => {
-                    eprintln!("Error mounting filesystem: {}", e);
-                    std::process::exit(1);
-                }
-            }
-        }
-        #[cfg(not(feature = "fuse"))]
-        {
-            eprintln!("FUSE support not enabled. Rebuild with --features fuse to enable mount/unmount.");
+    std::fs::create_dir_all(&mount_path).unwrap_or_else(|e| {
+        eprintln!("Failed to create mount point: {}", e);
+        std::process::exit(1);
+    });
+
+    println!("Mounting filesystem at {}...", mount_path);
+    println!("Press Ctrl+C to unmount.");
+
+    match fuse_fs::mount_filesystem(&mount_path) {
+        Ok(()) => println!("Filesystem unmounted."),
+        Err(e) => {
+            eprintln!("Error mounting filesystem: {}", e);
             std::process::exit(1);
         }
-    } else {
-        eprintln!("Mount point '{}' does not exist. Create it with: mkdir -p {}", mount_path, mount_path);
-        std::process::exit(1);
     }
 }
 

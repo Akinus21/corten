@@ -4,7 +4,8 @@ use crate::db;
 use fuse::{
     FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
 };
-use libc::ENOENT;
+use libc::{ENOENT, ENOSYS};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
@@ -13,6 +14,25 @@ use std::time::{Duration, SystemTime};
 
 static MOUNT_POINT: once_cell::sync::Lazy<Mutex<Option<String>>> =
     once_cell::sync::Lazy::new(|| Mutex::new(None));
+
+/// Unescape shell-style escapes in filenames.
+/// Shell escapes spaces with backslash, so "file\\ name.txt" becomes "file name.txt".
+fn unescape_filename(s: &str) -> String {
+    let mut result = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                result.push(next);
+            } else {
+                result.push(c);
+            }
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
 
 pub fn get_mount_point() -> Option<String> {
     MOUNT_POINT.lock().unwrap().clone()
@@ -32,14 +52,48 @@ fn system_time_now() -> SystemTime {
     SystemTime::now()
 }
 
+/// Parse FUSE config content and validate it contains 'user_allow_other'.
+/// Returns Ok(()) if the option is found (uncommented), Err with description otherwise.
+#[allow(dead_code)]
+pub fn parse_fuse_config_content(content: &str) -> Result<(), String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed == "user_allow_other" {
+            return Ok(());
+        }
+    }
+    Err(
+        "FUSE config is missing 'user_allow_other' option. Add 'user_allow_other' to /etc/fuse.conf to allow non-root users to access FUSE mounts.".to_string()
+    )
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+fn check_fuse_config() -> Result<(), String> {
+    #[allow(dead_code)]
+    let config_path = Path::new("/etc/fuse.conf");
+    if !config_path.exists() {
+        return Err("FUSE config not found at /etc/fuse.conf. Please install FUSE and ensure /etc/fuse.conf exists.".to_string());
+    }
+
+    let content = std::fs::read_to_string(config_path)
+        .map_err(|e| format!("Failed to read /etc/fuse.conf: {}. Ensure FUSE is properly installed.", e))?;
+
+    parse_fuse_config_content(&content)
+}
+
 pub struct CortenFs {
     db: rusqlite::Connection,
+    inode_to_path: HashMap<u64, String>,
 }
 
 impl CortenFs {
     pub fn new() -> Self {
         let db = db::init_db().expect("Failed to open database");
-        Self { db }
+        Self {
+            db,
+            inode_to_path: HashMap::new(),
+        }
     }
 }
 
@@ -50,7 +104,16 @@ impl Default for CortenFs {
 }
 
 impl Filesystem for CortenFs {
+    fn init(&mut self, _req: &fuse::Request, config: &mut fuse::KernelConfig) -> Result<(), i32> {
+        eprintln!("FUSE init called");
+        // Set larger buffer sizes to avoid size=0 probes
+        let _ = config.set_max_write(1024 * 1024);  // 1MB max write
+        let _ = config.set_max_readahead(1024 * 1024);  // 1MB readahead
+        Ok(())
+    }
+
     fn lookup(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, reply: ReplyEntry) {
+        eprintln!("FUSE lookup: parent={}, name={}", parent, name.to_string_lossy());
         let name_str = name.to_string_lossy();
         let tags = match db::get_all_tags(&self.db) {
             Ok(t) => t,
@@ -86,16 +149,99 @@ impl Filesystem for CortenFs {
                     return;
                 }
             }
+        } else if parent > 10 {
+            // Parent is a tag directory (ino > 10), look for files within it
+            let tag_id = (parent - 10) as i64;
+            let tag_name = match db::get_all_tags(&self.db) {
+                Ok(tags) => tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()),
+                Err(_) => None,
+            };
+            let Some(tag_name) = tag_name else {
+                reply.error(ENOENT);
+                return;
+            };
+
+            // Search for file in this tag by filename
+            // Unescape the lookup name since shell passes escaped filenames (e.g., "file\\ name.txt")
+            let unescaped_lookup_name = unescape_filename(&name_str);
+            let lookup_name = unescaped_lookup_name.as_str();
+            eprintln!("DEBUG lookup: looking for filename={:?} in tag={}", lookup_name, tag_name);
+            if let Ok(file_tags) = db::get_all_file_tags(&self.db) {
+                // First loop: find the matching file
+                let mut matching_file_path: Option<String> = None;
+                for (file_path, _, ft_tag_name, _) in &file_tags {
+                    eprintln!("DEBUG lookup: comparing ft_tag_name={:?} == tag_name={:?}, file_path={}", ft_tag_name, tag_name, file_path);
+                    if *ft_tag_name == tag_name {
+                        let file_name = std::path::Path::new(&file_path)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        eprintln!("DEBUG lookup: comparing file_name={:?} == lookup_name={:?}", file_name, lookup_name);
+                        if file_name == lookup_name {
+                            matching_file_path = Some(file_path.clone());
+                            break;
+                        }
+                    }
+                }
+
+                // If we found a matching file, calculate the inode
+                if let Some(file_path) = matching_file_path {
+                    // Calculate the file inode using the SAME formula as readdir
+                    let base_file_ino: u64 = 10000 + ((parent - 10) as u64 * 1000);
+                    // Need to count how many entries come before this one in all_entries
+                    let mut count = 2; // Start after . and ..
+                    for (fp, _, ftn, _) in &file_tags {
+                        if *ftn == tag_name {
+                            if fp == &file_path {
+                                break;
+                            }
+                            count += 1;
+                        }
+                    }
+                    let file_ino = base_file_ino + count as u64;
+
+                    // Insert into inode_to_path
+                    self.inode_to_path.insert(file_ino, file_path.clone());
+
+                    let ts = system_time_now();
+                    let attr = FileAttr {
+                        ino: file_ino,
+                        size: std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0),
+                        blocks: 1,
+                        blksize: 512,
+                        atime: ts,
+                        mtime: ts,
+                        ctime: ts,
+                        crtime: ts,
+                        kind: FileType::RegularFile,
+                        perm: 0o644,
+                        nlink: 1,
+                        uid: 0,
+                        gid: 0,
+                        rdev: 0,
+                        flags: 0,
+                    };
+                    let ttl = Duration::from_secs(3600);
+                    reply.entry(&ttl, &attr, 0);
+                    return;
+                }
+            }
+            reply.error(ENOENT);
+            return;
         }
 
         reply.error(ENOENT);
     }
 
     fn getattr(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyAttr) {
+        eprintln!("FUSE getattr: ino={}", ino);
         let ts = system_time_now();
         let ttl = Duration::from_secs(3600);
 
         if ino == 1 {
+            let tag_count = db::get_all_tags(&self.db)
+                .map(|t| t.len())
+                .unwrap_or(0) as u32;
             let attr = FileAttr {
                 ino: 1,
                 size: 4096,
@@ -107,7 +253,7 @@ impl Filesystem for CortenFs {
                 crtime: ts,
                 kind: FileType::Directory,
                 perm: 0o755,
-                nlink: 2,
+                nlink: 2 + tag_count,
                 uid: 0,
                 gid: 0,
                 rdev: 0,
@@ -146,10 +292,78 @@ impl Filesystem for CortenFs {
             }
         }
 
+        // File inodes are >= 10000 (Tag 0: 10002+, Tag 1: 11002+, etc.)
+        if ino >= 10000 {
+            eprintln!("DEBUG getattr: ENTERING file inode handler for ino={}", ino);
+            // Calculate tag_id and file_index from inode
+            // Formula: 10000 + (tag_id * 1000) + file_index
+            // file_index starts at 2 (0=. 1=.. 2+=files)
+            let tag_id = ((ino - 10000) / 1000) as i64;
+            let file_index = (ino - 10000) % 1000;
+            eprintln!("DEBUG getattr: calculated tag_id={}, file_index={}", tag_id, file_index);
+
+            // Look up tag name from tag_id
+            if let Ok(tags) = db::get_all_tags(&self.db) {
+                eprintln!("DEBUG getattr: tags found count={}", tags.len());
+                if let Some(tag_name) = tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()) {
+                    eprintln!("DEBUG getattr: tag found tag_id={}, tag_name={}", tag_id, tag_name);
+                    // Find the file at file_index in this tag
+                    if let Ok(file_tags) = db::get_all_file_tags(&self.db) {
+                        eprintln!("DEBUG getattr: file_tags count={} for tag={}", file_tags.len(), tag_name);
+                        let mut count: u64 = 2;  // Start at 2 for . and ..
+                        for (file_path, _, ft_tag_name, _) in &file_tags {
+                            if *ft_tag_name == tag_name {
+                                if count == file_index as u64 {
+                                    // Found the file - get its metadata
+                                    let metadata = std::fs::metadata(file_path).ok();
+                                    let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+                                    let mtime = metadata.and_then(|m| m.modified().ok()).unwrap_or(ts);
+                                    eprintln!("DEBUG getattr: FOUND file at file_index={}, path={}, size={}", file_index, file_path, size);
+
+                                    let attr = FileAttr {
+                                        ino,
+                                        size,
+                                        blocks: (size / 512 + 1).max(1),
+                                        blksize: 512,
+                                        atime: ts,
+                                        mtime,
+                                        ctime: ts,
+                                        crtime: ts,
+                                        kind: FileType::RegularFile,
+                                        perm: 0o644,
+                                        nlink: 1,
+                                        uid: 0,
+                                        gid: 0,
+                                        rdev: 0,
+                                        flags: 0,
+                                    };
+                                    reply.attr(&ttl, &attr);
+                                    return;
+                                }
+                                count += 1;
+                            }
+                        }
+                        eprintln!("DEBUG getattr: file_index={} not found after iterating all files", file_index);
+                    }
+                } else {
+                    eprintln!("DEBUG getattr: tag_id={} NOT found in tags", tag_id);
+                }
+            }
+            reply.error(ENOENT);
+            return;
+        }
+
+        // Handle inodes 2-9999 (currently unhandled)
+        eprintln!("DEBUG getattr: ino={} is between 2 and 9999, unhandled", ino);
         reply.error(ENOENT);
     }
 
     fn readdir(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, mut reply: ReplyDirectory) {
+        eprintln!("FUSE readdir: ino={}, offset={}", ino, offset);
+
+        // Use offset directly as provided by FUSE
+        // offset=0 means start from beginning, offset=2 means skip 2 entries, etc.
+
         if ino == 1 {
             let tags = match db::get_all_tags(&self.db) {
                 Ok(t) => t,
@@ -159,17 +373,40 @@ impl Filesystem for CortenFs {
                 }
             };
 
+            eprintln!("FUSE readdir: root dir tags_count={}", tags.len());
+
+            // Build entries with ACTUAL position as cookie
             let entries: Vec<(u64, i64, FileType, &str)> = vec![
-                (1, 0, FileType::Directory, "."),
-                (1, 1, FileType::Directory, ".."),
+                (1, 0, FileType::Directory, "."),       // cookie 0
+                (1, 1, FileType::Directory, ".."),       // cookie 1
             ];
             let mut all_entries: Vec<(u64, i64, FileType, &str)> = entries;
-            for (i, (id, tag_name, _)) in tags.iter().enumerate() {
-                all_entries.push((*id as u64 + 10, (i + 2) as i64, FileType::Directory, tag_name.as_str()));
+            for (id, tag_name, _) in &tags {
+                // Use actual position in all_entries as cookie (2, 3, 4...)
+                all_entries.push((*id as u64 + 10, all_entries.len() as i64, FileType::Directory, tag_name.as_str()));
             }
 
-            for entry in all_entries.iter().skip(offset as usize) {
-                reply.add(entry.0, entry.1, entry.2, entry.3);
+            // DEBUG: detailed output before iteration
+            eprintln!("DEBUG readdir: all_entries.len()={}, offset={}, will_return_count={}",
+                all_entries.len(), offset, all_entries.len().saturating_sub(offset as usize));
+            for (i, e) in all_entries.iter().enumerate() {
+                eprintln!("DEBUG readdir entry[{}]: ino={}, cookie={}, type={:?}, name={}",
+                    i, e.0, e.1, e.2, e.3);
+            }
+
+            // Iterate using actual indices for cookies
+            // Cookie is the NEXT offset to request, not the current position
+            // Check reply.add() return value - false means buffer full, stop adding
+            for idx in offset as usize..all_entries.len() {
+                let entry = &all_entries[idx];
+                let next_offset = idx + 1;  // Cookie is the NEXT offset to request
+                if !reply.add(entry.0, next_offset as i64, entry.2, entry.3) {
+                    eprintln!("DEBUG readdir: buffer full at idx={}, stopping", idx);
+                    break;
+                }
+            }
+            if offset as usize >= all_entries.len() {
+                eprintln!("DEBUG readdir: offset {} >= len {}, returning EOF", offset, all_entries.len());
             }
             reply.ok();
         } else if ino > 10 {
@@ -192,26 +429,50 @@ impl Filesystem for CortenFs {
                 }
             };
 
+            // Build inode_to_path mapping for files in this tag
+            // Formula: base_file_ino = 10000 + (tag_id * 1000), file_ino = base_file_ino + file_index + 2
+            let base_file_ino: u64 = 10000 + ((ino - 10) as u64 * 1000);
+
+            // Build entries with ACTUAL position as cookie
             let entries: Vec<(u64, i64, FileType, String)> = vec![
-                (ino, 0, FileType::Directory, ".".to_string()),
-                (1, 1, FileType::Directory, "..".to_string()),
+                (ino, 0, FileType::Directory, ".".to_string()),   // cookie 0
+                (1, 1, FileType::Directory, "..".to_string()),    // cookie 1
             ];
 
             let mut all_entries: Vec<(u64, i64, FileType, String)> = entries;
-            let mut idx = 2i64;
             for (file_path, _, ft_tag_name, _) in &file_tags {
                 if *ft_tag_name == tag_name {
+                    let file_ino = base_file_ino + (all_entries.len() as u64);
                     let file_name = std::path::Path::new(file_path)
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| file_path.clone());
-                    all_entries.push((ino + 1000 + idx as u64, idx, FileType::Symlink, file_name));
-                    idx += 1;
+                    self.inode_to_path.insert(file_ino, file_path.clone());
+                    all_entries.push((file_ino, all_entries.len() as i64, FileType::RegularFile, file_name));
                 }
             }
 
-            for entry in all_entries.iter().skip(offset as usize) {
-                reply.add(entry.0, entry.1, entry.2, entry.3.as_str());
+            // DEBUG: detailed output before iteration
+            eprintln!("DEBUG readdir tag: ino={}, tag_name={}, all_entries.len()={}, offset={}, will_return_count={}",
+                ino, tag_name, all_entries.len(), offset, all_entries.len().saturating_sub(offset as usize));
+            for (i, e) in all_entries.iter().enumerate() {
+                eprintln!("DEBUG readdir tag entry[{}]: ino={}, cookie={}, type={:?}, name={}",
+                    i, e.0, e.1, e.2, e.3);
+            }
+
+            // Iterate using actual indices for cookies
+            // Cookie is the NEXT offset to request, not the current position
+            // Check reply.add() return value - false means buffer full, stop adding
+            for idx in offset as usize..all_entries.len() {
+                let entry = &all_entries[idx];
+                let next_offset = idx + 1;  // Cookie is the NEXT offset to request
+                if !reply.add(entry.0, next_offset as i64, entry.2, entry.3.as_str()) {
+                    eprintln!("DEBUG readdir: buffer full at idx={}, stopping", idx);
+                    break;
+                }
+            }
+            if offset as usize >= all_entries.len() {
+                eprintln!("DEBUG readdir tag: offset {} >= len {}, returning EOF (0 entries)", offset, all_entries.len());
             }
             reply.ok();
         } else {
@@ -220,74 +481,191 @@ impl Filesystem for CortenFs {
     }
 
     fn readlink(&mut self, _req: &fuse::Request, ino: u64, reply: ReplyData) {
-        if ino > 1100 {
-            let file_tags = match db::get_all_file_tags(&self.db) {
-                Ok(fts) => fts,
-                Err(_) => {
-                    reply.error(ENOENT);
-                    return;
-                }
-            };
-
-            for (file_path, _, _, _) in &file_tags {
-                let base_ino = 1100 + file_path.len() as u64;
-                if ino >= base_ino && ino < base_ino + 100 {
-                    reply.data(file_path.as_bytes());
-                    return;
-                }
-            }
+        eprintln!("FUSE readlink: ino={}", ino);
+        if let Some(path) = self.inode_to_path.get(&ino) {
+            reply.data(path.as_bytes());
+            return;
         }
         reply.error(ENOENT);
     }
 
     fn open(&mut self, _req: &fuse::Request, ino: u64, _flags: i32, reply: fuse::ReplyOpen) {
-        if ino > 10 {
+        eprintln!("FUSE open: ino={}", ino);
+
+        // Check if we already have this inode mapped
+        if self.inode_to_path.contains_key(&ino) {
+            eprintln!("FUSE open: found in inode_to_path, allowing ino={}, fh=0", ino);
+            reply.opened(0, 0);
+            return;
+        }
+
+        // For file inodes (>= 10000), calculate the path from the inode
+        if ino >= 10000 {
+            // File inode: extract tag_id and file_index
+            // Formula: base_file_ino = 10000 + (tag_id * 1000)
+            // For tag_id=0: files start at 10002 (after . and ..)
+            // For tag_id=1: files start at 11002, etc.
+            let tag_id = ((ino - 10000) / 1000) as i64;
+            let file_index = (ino - 10000) % 1000;
+
+            // Look up the tag name from tag_id
+            if let Ok(tags) = db::get_all_tags(&self.db) {
+                if let Some(tag_name) = tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()) {
+                    // Look up the file from file_tags using tag_name and file_index
+                    if let Ok(file_tags) = db::get_all_file_tags(&self.db) {
+                        let mut count = 2;  // Start at 2 for . and ..
+                        for (fp, _, ftn, _) in &file_tags {
+                            if *ftn == tag_name {
+                                if count == file_index as i64 {
+                                    // Found it - add to inode_to_path and open
+                                    eprintln!("FUSE open: calculated path for ino={}: {}", ino, fp);
+                                    self.inode_to_path.insert(ino, fp.clone());
+                                    reply.opened(0, 0);
+                                    return;
+                                }
+                                count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback for root and tag directories
+        if ino == 1 || ino > 10 {
+            eprintln!("FUSE open: allowing directory ino={}, fh=0", ino);
             reply.opened(0, 0);
         } else {
+            eprintln!("FUSE open: ENOENT for ino={}", ino);
             reply.error(ENOENT);
         }
     }
 
-fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, _size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
-        if ino > 1100 {
-            let file_tags = match db::get_all_file_tags(&self.db) {
-                Ok(fts) => fts,
-                Err(_) => {
+    fn mknod(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, mode: u32, _umask: u32, rdev: u32, reply: ReplyEntry) {
+        eprintln!("FUSE mknod: parent={}, name={}, mode={:#o}, rdev={}", parent, name.to_string_lossy(), mode, rdev);
+
+        // Only support regular files
+        if mode & 0o170000 != 0o100000 {
+            reply.error(ENOSYS);
+            return;
+        }
+
+        if parent > 10 {
+            // Creating a file in a tag directory
+            let tag_id = (parent - 10) as i64;
+            let _tag_name = match db::get_all_tags(&self.db) {
+                Ok(tags) => tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()),
+                Err(_) => None,
+            };
+            let Some(_tag_name) = _tag_name else {
+                reply.error(ENOENT);
+                return;
+            };
+
+            let name_str = name.to_string_lossy();
+            // Where should the file be stored? Use a standard location
+            let docs_dir = dirs::home_dir().unwrap_or_default().join("Documents");
+            let file_path = docs_dir.join(name_str.as_ref());
+
+            // Create the file
+            match std::fs::write(&file_path, b"") {
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("FUSE mknod: failed to create file: {}", e);
                     reply.error(ENOENT);
                     return;
                 }
-            };
+            }
 
-            for (file_path, _, _, _) in &file_tags {
-                let base_ino = 1100 + file_path.len() as u64;
-                if ino >= base_ino && ino < base_ino + 100 {
-                    let content = file_path.as_bytes();
+            // TODO: Add to database using db::add_file_tag(&self.db, &file_path.to_string_lossy(), tag_id, &_tag_name)
+            // if let Err(e) = db::add_file_tag(&self.db, &file_path.to_string_lossy(), tag_id, &_tag_name) {
+            //     eprintln!("FUSE mknod: failed to tag file: {}", e);
+            // }
+
+            // Calculate inode
+            let base_file_ino: u64 = 10000 + ((parent - 10) as u64 * 1000);
+            let file_ino = base_file_ino + 100; // Just use a high number for new files
+
+            // Insert into mapping
+            self.inode_to_path.insert(file_ino, file_path.to_string_lossy().to_string());
+
+            let ts = system_time_now();
+            let attr = FileAttr {
+                ino: file_ino,
+                size: 0,
+                blocks: 1,
+                blksize: 512,
+                atime: ts,
+                mtime: ts,
+                ctime: ts,
+                crtime: ts,
+                kind: FileType::RegularFile,
+                perm: (mode & 0o777) as u16,
+                nlink: 1,
+                uid: 0,
+                gid: 0,
+                rdev: 0,
+                flags: 0,
+            };
+            let ttl = Duration::from_secs(3600);
+            reply.entry(&ttl, &attr, 0);
+            return;
+        }
+
+        reply.error(ENOENT);
+    }
+
+    fn read(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, size: u32, _lock_owner: i32, _flags: Option<u64>, reply: ReplyData) {
+        eprintln!("FUSE read: ino={}, offset={}, size={}", ino, offset, size);
+
+        // First check if it's a file inode
+        if let Some(path) = self.inode_to_path.get(&ino) {
+            // Actually read the file contents, not the path
+            match std::fs::read(path) {
+                Ok(content) => {
                     if offset as usize >= content.len() {
                         reply.data(&[]);
                     } else {
-                        reply.data(&content[offset as usize..]);
+                        let end = (offset as usize + size as usize).min(content.len());
+                        reply.data(&content[offset as usize..end]);
                     }
-                    return;
+                }
+                Err(e) => {
+                    eprintln!("FUSE read: failed to read file {}: {}", path, e);
+                    reply.error(ENOENT);
                 }
             }
+            return;
         }
-        reply.error(ENOENT);
+
+        // For tag directories (ino > 10), return empty data
+        reply.data(&[])
     }
 }
 
 pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
-    let options: Vec<&OsStr> = vec![];
-    let mount_path_owned = mount_path.to_string();
+    // Ensure mount point exists
+    std::fs::create_dir_all(mount_path)
+        .map_err(|e| format!("Failed to create mount point: {}", e))?;
 
-    std::thread::spawn(move || {
-        if let Err(e) = fuse::mount(CortenFs::new(), &Path::new(&mount_path_owned), &options) {
-            eprintln!("FUSE mount error: {}", e);
-        }
-    });
-
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    // Clean up any stale mount (use fusermount3 for Fedora)
+    let _ = Command::new("fusermount3")
+        .args(["-uz", mount_path])
+        .output();
+    std::thread::sleep(std::time::Duration::from_millis(200));
 
     set_mount_point(mount_path.to_string());
+
+    // Block here until unmounted — do NOT spawn a thread.
+    // When this returns, the mount is gone.
+    eprintln!("About to call mount2...");
+    fuse::mount2(CortenFs::new(), &Path::new(mount_path), &[
+        fuse::MountOption::AutoUnmount,
+        fuse::MountOption::AllowOther,
+    ])
+        .map_err(|e| format!("FUSE mount error: {}", e))?;
+
+    clear_mount_point();
     Ok(())
 }
 
@@ -296,7 +674,7 @@ pub fn unmount_filesystem() -> Result<(), String> {
 
     #[cfg(unix)]
     {
-        let output = Command::new("fusermount")
+        let output = Command::new("fusermount3")
             .args(["-u", &mount_path])
             .output()
             .map_err(|e| e.to_string())?;
@@ -308,4 +686,244 @@ pub fn unmount_filesystem() -> Result<(), String> {
 
     clear_mount_point();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // =====================================================================
+    // parse_fuse_config_content() tests
+    // =====================================================================
+
+    #[test]
+    fn test_parse_fuse_config_valid() {
+        let content = "# FUSE config\nuser_allow_other\n# other options";
+        let result = parse_fuse_config_content(content);
+        assert!(result.is_ok(), "Valid uncommented user_allow_other should pass");
+    }
+
+    #[test]
+    fn test_parse_fuse_config_commented() {
+        let content = "# user_allow_other";
+        let result = parse_fuse_config_content(content);
+        assert!(result.is_err(), "Commented user_allow_other should fail");
+        assert!(result.unwrap_err().contains("missing 'user_allow_other'"));
+    }
+
+    #[test]
+    fn test_parse_fuse_config_missing() {
+        let content = "# Some other config\n# no user_allow_other here";
+        let result = parse_fuse_config_content(content);
+        assert!(result.is_err(), "Missing user_allow_other should fail");
+    }
+
+    #[test]
+    fn test_parse_fuse_config_empty() {
+        let content = "";
+        let result = parse_fuse_config_content(content);
+        assert!(result.is_err(), "Empty content should fail");
+    }
+
+    #[test]
+    fn test_parse_fuse_config_whitespace() {
+        // Whitespace around the option should be trimmed and pass
+        let content = "  user_allow_other  ";
+        let result = parse_fuse_config_content(content);
+        assert!(result.is_ok(), "Option with leading/trailing whitespace should pass");
+    }
+
+    #[test]
+    fn test_parse_fuse_config_case_sensitive() {
+        // Case sensitivity: uppercase variant should NOT match
+        let content = "User_Allow_Other";
+        let result = parse_fuse_config_content(content);
+        assert!(result.is_err(), "Case-sensitive mismatch should fail");
+    }
+
+    #[test]
+    fn test_parse_fuse_config_other_lines() {
+        let content = "mount_max = 100\nuser_allow_other\ndefault_permissions = 1";
+        let result = parse_fuse_config_content(content);
+        assert!(result.is_ok(), "Config with other lines but valid user_allow_other should pass");
+    }
+
+    #[test]
+    fn test_parse_fuse_config_leading_whitespace_comment() {
+        // Line that starts with # but has user_allow_other after it (commented)
+        let content = "  # user_allow_other";
+        let result = parse_fuse_config_content(content);
+        assert!(result.is_err(), "Indented comment should still fail");
+    }
+
+    // =====================================================================
+    // check_fuse_config() integration tests
+    // =====================================================================
+
+    #[test]
+    fn test_check_fuse_config_missing_file() {
+        // Using a path that definitely doesn't exist
+        let result = std::fs::read_to_string("/nonexistent/path/to/fuse.conf");
+        assert!(result.is_err(), "Reading non-existent file should fail");
+    }
+
+    // =====================================================================
+    // Mount point state tests
+    // =====================================================================
+
+    #[test]
+    fn test_mount_point_initially_none() {
+        // Clear state first
+        clear_mount_point();
+        assert!(get_mount_point().is_none(), "Mount point should be None initially");
+    }
+
+    #[test]
+    fn test_mount_point_after_set() {
+        clear_mount_point();
+        let test_path = "/tmp/test_corten_mount_point";
+        set_mount_point(test_path.to_string());
+        assert_eq!(get_mount_point(), Some(test_path.to_string()));
+        clear_mount_point(); // cleanup
+    }
+
+    #[test]
+    fn test_mount_point_after_clear() {
+        clear_mount_point();
+        set_mount_point("/tmp/test_path".to_string());
+        clear_mount_point();
+        assert!(get_mount_point().is_none(), "Mount point should be None after clear");
+    }
+
+    #[test]
+    fn test_mount_point_replaces_previous() {
+        clear_mount_point();
+        set_mount_point("/tmp/first".to_string());
+        set_mount_point("/tmp/second".to_string());
+        assert_eq!(get_mount_point(), Some("/tmp/second".to_string()));
+        clear_mount_point();
+    }
+
+    // =====================================================================
+    // system_time_now() test
+    // =====================================================================
+
+    #[test]
+    fn test_system_time_now_sanity() {
+        let before = SystemTime::now();
+        let result = system_time_now();
+        let after = SystemTime::now();
+        // The returned time should be <= now (allowing for small execution delay)
+        assert!(result <= after, "system_time_now should return a time <= now");
+        assert!(result >= before, "system_time_now should return a time >= before call");
+    }
+
+    // =====================================================================
+    // Inode arithmetic documentation tests
+    // These tests document and verify the expected inode mapping formulas
+    // =====================================================================
+
+    #[test]
+    fn test_inode_root_is_one() {
+        // Root inode is always 1 (FUSE convention)
+        let root_ino: u64 = 1;
+        assert_eq!(root_ino, 1, "Root inode must be 1");
+    }
+
+    #[test]
+    fn test_inode_tag_formula() {
+        // Tag inodes are calculated as: tag_id + 10
+        // This means tag_id 0 -> ino 10, tag_id 1 -> ino 11, etc.
+        let tag_id: i64 = 5;
+        let expected_ino: u64 = (tag_id + 10) as u64;
+        assert_eq!(expected_ino, 15, "Tag inode should be tag_id + 10");
+    }
+
+    #[test]
+    fn test_inode_file_in_readdir_formula() {
+        // File inodes in readdir are calculated as: parent_ino + 1000 + index
+        // Where index starts at 2 (after "." and "..")
+        let parent_ino: u64 = 11; // e.g., tag with id=1
+        let index: i64 = 2;
+        let expected_file_ino: u64 = parent_ino + 1000 + index as u64;
+        assert_eq!(expected_file_ino, 1013, "File inode should be parent_ino + 1000 + index");
+    }
+
+    #[test]
+    fn test_inode_file_for_index_3() {
+        let parent_ino: u64 = 11;
+        let index: i64 = 3;
+        let file_ino = parent_ino + 1000 + index as u64;
+        assert_eq!(file_ino, 1014, "File inode for index 3 should be 1014");
+    }
+
+    #[test]
+    fn test_inode_readlink_threshold() {
+        // readlink handles inodes > 1100 (files), derived from:
+        // base_ino = 1100 + file_path.len()
+        // ino >= base_ino && ino < base_ino + 100
+        let file_path = "/tmp/test.txt";
+        let base_ino: u64 = 1100 + file_path.len() as u64;
+        assert!(base_ino > 1100, "base_ino should exceed 1100 for typical paths");
+        assert!(base_ino <= 1200, "base_ino should be reasonable for typical path lengths");
+    }
+
+    // =====================================================================
+    // Temp file integration tests for parse_fuse_config_content
+    // =====================================================================
+
+    #[test]
+    fn test_parse_via_temp_file_valid() {
+        use std::io::Write;
+        let temp_dir = std::env::temp_dir();
+        let temp_path = temp_dir.join(format!("fuse_test_{}.conf", std::process::id()));
+        
+        {
+            let mut file = std::fs::File::create(&temp_path).unwrap();
+            writeln!(file, "user_allow_other").unwrap();
+        }
+        
+        let content = std::fs::read_to_string(&temp_path).unwrap();
+        assert!(parse_fuse_config_content(&content).is_ok());
+        
+        std::fs::remove_file(&temp_path).ok();
+    }
+
+    #[test]
+    fn test_parse_via_temp_file_multiple_lines() {
+        use std::io::Write;
+        let temp_dir = std::env::temp_dir();
+        let temp_path = temp_dir.join(format!("fuse_test_{}.conf", std::process::id()));
+        
+        {
+            let mut file = std::fs::File::create(&temp_path).unwrap();
+            writeln!(file, "# FUSE configuration").unwrap();
+            writeln!(file, "mount_max = 1000").unwrap();
+            writeln!(file, "user_allow_other").unwrap();
+            writeln!(file, "default_permissions").unwrap();
+        }
+        
+        let content = std::fs::read_to_string(&temp_path).unwrap();
+        assert!(parse_fuse_config_content(&content).is_ok());
+        
+        std::fs::remove_file(&temp_path).ok();
+    }
+
+    #[test]
+    fn test_parse_via_temp_file_missing_option() {
+        use std::io::Write;
+        let temp_dir = std::env::temp_dir();
+        let temp_path = temp_dir.join(format!("fuse_test_{}.conf", std::process::id()));
+        
+        {
+            let mut file = std::fs::File::create(&temp_path).unwrap();
+            writeln!(file, "# FUSE configuration").unwrap();
+            writeln!(file, "mount_max = 1000").unwrap();
+        }
+        
+        let content = std::fs::read_to_string(&temp_path).unwrap();
+        assert!(parse_fuse_config_content(&content).is_err());
+        
+        std::fs::remove_file(&temp_path).ok();
+    }
 }

@@ -35,6 +35,7 @@ pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str)
 }
 
 /// Get a tag by its ID
+#[cfg(test)]
 pub fn get_tag_by_id(conn: &Connection, tag_id: i64) -> Result<Option<(i64, String, String)>> {
     let mut stmt = conn.prepare("SELECT id, name, description FROM tags WHERE id = ?1")?;
     let mut rows = stmt.query([tag_id])?;
@@ -45,13 +46,258 @@ pub fn get_tag_by_id(conn: &Connection, tag_id: i64) -> Result<Option<(i64, Stri
     }
 }
 
-/// Get a tag by its name
+/// Get a tag by its name (case-insensitive)
 pub fn get_tag_by_name(conn: &Connection, name: &str) -> Result<Option<(i64, String, String)>> {
-    let mut stmt = conn.prepare("SELECT id, name, description FROM tags WHERE name = ?1")?;
+    let mut stmt = conn.prepare("SELECT id, name, description FROM tags WHERE name = ?1 COLLATE NOCASE")?;
     let mut rows = stmt.query([name])?;
     if let Some(row) = rows.next()? {
         Ok(Some((row.get(0)?, row.get(1)?, row.get(2)?)))
     } else {
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::schema::{CREATE_TAGS_TABLE, CREATE_FILE_TAGS_TABLE};
+
+    // Helper to create an in-memory DB with schema
+    fn create_test_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute(CREATE_TAGS_TABLE, []).unwrap();
+        conn.execute(CREATE_FILE_TAGS_TABLE, []).unwrap();
+        conn
+    }
+
+    // ============================================================
+    // CREATE_TAG TESTS
+    // ============================================================
+
+    #[test]
+    fn test_create_tag_success() {
+        let conn = create_test_db();
+
+        let id = create_tag(&conn, "work", "Work related files").unwrap();
+
+        // Verify the tag was created
+        let mut stmt = conn.prepare("SELECT id, name, description FROM tags WHERE id = ?1").unwrap();
+        let (tag_id, name, description): (i64, String, String) = stmt.query_row([id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        }).unwrap();
+
+        assert_eq!(tag_id, id);
+        assert_eq!(name, "work");
+        assert_eq!(description, "Work related files");
+    }
+
+    #[test]
+    fn test_create_tag_duplicate_name() {
+        let conn = create_test_db();
+
+        // Create first tag
+        let id1 = create_tag(&conn, "work", "Work").unwrap();
+
+        // Try to create duplicate - should return existing tag id
+        let id2 = create_tag(&conn, "work", "Different description").unwrap();
+
+        assert_eq!(id1, id2);
+
+        // Verify only one tag exists
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM tags", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn test_create_tag_empty_description() {
+        let conn = create_test_db();
+
+        let id = create_tag(&conn, "minimal", "").unwrap();
+
+        let mut stmt = conn.prepare("SELECT description FROM tags WHERE id = ?1").unwrap();
+        let description: String = stmt.query_row([id], |row| row.get(0)).unwrap();
+
+        assert_eq!(description, "");
+    }
+
+    #[test]
+    fn test_create_tag_special_characters_in_name() {
+        let conn = create_test_db();
+
+        let id = create_tag(&conn, "work-notes", "Hyphenated tag").unwrap();
+
+        let mut stmt = conn.prepare("SELECT name FROM tags WHERE id = ?1").unwrap();
+        let name: String = stmt.query_row([id], |row| row.get(0)).unwrap();
+
+        assert_eq!(name, "work-notes");
+    }
+
+    // ============================================================
+    // GET_ALL_TAGS TESTS
+    // ============================================================
+
+    #[test]
+    fn test_get_all_tags_empty() {
+        let conn = create_test_db();
+
+        let tags = get_all_tags(&conn).unwrap();
+
+        assert!(tags.is_empty());
+    }
+
+    #[test]
+    fn test_get_all_tags_single() {
+        let conn = create_test_db();
+        create_tag(&conn, "work", "Work").unwrap();
+
+        let tags = get_all_tags(&conn).unwrap();
+
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].1, "work");
+    }
+
+    #[test]
+    fn test_get_all_tags_multiple() {
+        let conn = create_test_db();
+        create_tag(&conn, "work", "Work").unwrap();
+        create_tag(&conn, "personal", "Personal").unwrap();
+        create_tag(&conn, "important", "Important").unwrap();
+
+        let tags = get_all_tags(&conn).unwrap();
+
+        assert_eq!(tags.len(), 3);
+        // Should be ordered by name
+        assert_eq!(tags[0].1, "important");
+        assert_eq!(tags[1].1, "personal");
+        assert_eq!(tags[2].1, "work");
+    }
+
+    // ============================================================
+    // UPDATE_TAG TESTS
+    // ============================================================
+
+    #[test]
+    fn test_update_tag_success() {
+        let conn = create_test_db();
+        let id = create_tag(&conn, "work", "Old description").unwrap();
+
+        update_tag(&conn, id, "work-updated", "New description").unwrap();
+
+        let tag = get_tag_by_id(&conn, id).unwrap().unwrap();
+        assert_eq!(tag.1, "work-updated");
+        assert_eq!(tag.2, "New description");
+    }
+
+    #[test]
+    fn test_update_tag_name_only() {
+        let conn = create_test_db();
+        let id = create_tag(&conn, "work", "Original description").unwrap();
+
+        update_tag(&conn, id, "renamed", "Original description").unwrap();
+
+        let tag = get_tag_by_id(&conn, id).unwrap().unwrap();
+        assert_eq!(tag.1, "renamed");
+        assert_eq!(tag.2, "Original description");
+    }
+
+    #[test]
+    fn test_update_tag_description_only() {
+        let conn = create_test_db();
+        let id = create_tag(&conn, "work", "Original description").unwrap();
+
+        update_tag(&conn, id, "work", "Updated description").unwrap();
+
+        let tag = get_tag_by_id(&conn, id).unwrap().unwrap();
+        assert_eq!(tag.1, "work");
+        assert_eq!(tag.2, "Updated description");
+    }
+
+    #[test]
+    fn test_update_tag_nonexistent() {
+        let conn = create_test_db();
+
+        // Update should succeed even if tag doesn't exist (no rows affected)
+        let result = update_tag(&conn, 999, "nonexistent", "Description");
+
+        // UPDATE doesn't error on missing rows, it just affects 0 rows
+        assert!(result.is_ok());
+    }
+
+    // ============================================================
+    // GET_TAG_BY_ID TESTS
+    // ============================================================
+
+    #[test]
+    fn test_get_tag_by_id_exists() {
+        let conn = create_test_db();
+        let id = create_tag(&conn, "work", "Work").unwrap();
+
+        let tag = get_tag_by_id(&conn, id).unwrap().unwrap();
+
+        assert_eq!(tag.0, id);
+        assert_eq!(tag.1, "work");
+        assert_eq!(tag.2, "Work");
+    }
+
+    #[test]
+    fn test_get_tag_by_id_not_exists() {
+        let conn = create_test_db();
+
+        let tag = get_tag_by_id(&conn, 999).unwrap();
+
+        assert!(tag.is_none());
+    }
+
+    // ============================================================
+    // GET_TAG_BY_NAME TESTS
+    // ============================================================
+
+    #[test]
+    fn test_get_tag_by_name_exists() {
+        let conn = create_test_db();
+        create_tag(&conn, "work", "Work").unwrap();
+
+        let tag = get_tag_by_name(&conn, "work").unwrap().unwrap();
+
+        assert_eq!(tag.1, "work");
+        assert_eq!(tag.2, "Work");
+    }
+
+    #[test]
+    fn test_get_tag_by_name_case_insensitive() {
+        let conn = create_test_db();
+        create_tag(&conn, "work", "Work").unwrap();
+
+        let tag = get_tag_by_name(&conn, "WORK").unwrap().unwrap();
+
+        assert_eq!(tag.1, "work");
+    }
+
+    #[test]
+    fn test_get_tag_by_name_mixed_case() {
+        let conn = create_test_db();
+        create_tag(&conn, "WorkRelated", "Work").unwrap();
+
+        let tag = get_tag_by_name(&conn, "wORKrELATED").unwrap().unwrap();
+
+        assert_eq!(tag.1, "WorkRelated");
+    }
+
+    #[test]
+    fn test_get_tag_by_name_not_exists() {
+        let conn = create_test_db();
+
+        let tag = get_tag_by_name(&conn, "nonexistent").unwrap();
+
+        assert!(tag.is_none());
+    }
+
+    #[test]
+    fn test_get_tag_by_name_empty_string() {
+        let conn = create_test_db();
+
+        let tag = get_tag_by_name(&conn, "").unwrap();
+
+        assert!(tag.is_none());
     }
 }
