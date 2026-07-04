@@ -1,24 +1,40 @@
 # =============================================================================
-# Pipeline — Thin Bootstrap for opencode Orchestration
+# Pipeline — Reusable Workflow for opencode Orchestration
 # =============================================================================
 #
-# This workflow is a thin bootstrap: it passes context to opencode, and
-# opencode does everything else — detect language, build, test, AI-fix
-# iterations, release, bottles, formula-update, PR creation, tidy.
+# This is the reusable workflow that contains the actual pipeline logic.
+# It is called by pipeline.yml (the thin bootstrap per-repo caller).
 #
-# Trigger: push to main/devops/issue-* OR issues with bug/enhancement label
+# Inputs flow through env vars to the opencode orchestrator.
 # =============================================================================
-
-name: Pipeline
 
 on:
-  push:
-    branches: [main, devops, "issue-*"]
-  issues:
-    types: [opened, labeled]
+  workflow_call:
+    inputs:
+      binary_name:
+        type: string
+        required: false
+        default: ''
+      version_file:
+        type: string
+        required: false
+        default: ''
+      runner_label:
+        type: string
+        required: false
+        default: 'rust-ci'
+      container_image:
+        type: string
+        required: false
+        default: ''
+    secrets:
+      github_token:
+        required: true
+      tap_token:
+        required: false
 
 env:
-  GITHUB_TOKEN:         ${{ github.token }}
+  GITHUB_TOKEN:         ${{ secrets.github_token }}
   GITHUB_SERVER_URL:    ${{ github.server_url }}
   GITHUB_REPOSITORY:    ${{ github.repository }}
   BOT_NAME:             ${{ vars.BOT_NAME || 'devops-bot' }}
@@ -29,11 +45,12 @@ env:
   BREW_TAP_ENABLED:     ${{ vars.BREW_TAP_ENABLED || 'false' }}
   BREW_TAP_REPO:        ${{ vars.BREW_TAP_REPO || '' }}
   BREW_TAP_BRANCH:      ${{ vars.BREW_TAP_BRANCH || 'main' }}
-  SOURCE_BIN_NAME:      ${{ vars.SOURCE_BIN_NAME || '' }}
-  OPENCODE_MODEL:        ${{ vars.OPENCODE_MODEL || '' }}
-  RUNNER_LABEL:         ${{ vars.RUNNER_LABEL || 'rust-ci' }}
-  CONTAINER_IMAGE:      ${{ vars.CONTAINER_IMAGE || '' }}
+  SOURCE_BIN_NAME:      ${{ inputs.binary_name }}
+  VERSION_FILE:         ${{ inputs.version_file }}
+  OPENCODE_MODEL:       ${{ vars.OPENCODE_MODEL || '' }}
+  SKIP_MARKER:          ${{ vars.SKIP_MARKER || '[release-bot-skip]' }}
   PLATFORM:             ${{ vars.PLATFORM || 'forgejo' }}
+  TAP_TOKEN:            ${{ secrets.tap_token }}
 
 concurrency:
   group: pipeline-${{ github.ref }}
@@ -41,13 +58,13 @@ concurrency:
 
 jobs:
   orchestrate:
-    runs-on: ${{ vars.RUNNER_LABEL || 'rust-ci' }}
-    container: ${{ vars.CONTAINER_IMAGE || '' }}
+    runs-on: ${{ inputs.runner_label }}
+    container: ${{ inputs.container_image }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-          token: ${{ github.token }}
+          token: ${{ secrets.github_token }}
 
       - name: Preflight opencode
         run: |
@@ -78,9 +95,10 @@ jobs:
           ISSUE_BODY:    ${{ github.event.issue.body }}
           ISSUE_NUMBER:  ${{ github.event.issue.number }}
           ISSUE_LABELS:  ${{ join(github.event.issue.labels.*.name, ',') }}
+          COMMENT_BODY:  ${{ github.event.comment.body }}
         run: |
           set -euo pipefail
-          export ISSUE_TITLE ISSUE_BODY ISSUE_NUMBER ISSUE_LABELS
+          export ISSUE_TITLE ISSUE_BODY ISSUE_NUMBER ISSUE_LABELS COMMENT_BODY
           .forgejo/scripts/build-prompt.sh
 
       - name: Run opencode orchestrator

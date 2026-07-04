@@ -38,9 +38,9 @@ jobs:
           set -euo pipefail
           # install.sh rewrites these literals in the workflow files.
           # We need the same values to apply the same rewrite before comparing.
-          MAIN_BRANCH=$(grep -m1 'MAIN_BRANCH' .forgejo/workflows/level-pipeline.yml | awk -F"'" '{print $2}')
-          DEV_BRANCH=$(grep -m1 'DEV_BRANCH\|DEVOPS_BRANCH' .forgejo/workflows/level-pipeline.yml | awk -F"'" '{print $2}')
-          ISSUE_PREFIX=$(grep -m1 'ISSUE_BRANCH_PREFIX' .forgejo/workflows/level-pipeline.yml | awk -F"'" '{print $2}')
+          MAIN_BRANCH=$(grep -m1 'MAIN_BRANCH' .forgejo/workflows/pipeline.yml | awk -F"'" '{print $2}')
+          DEV_BRANCH=$(grep -m1 'DEV_BRANCH\|DEVOPS_BRANCH' .forgejo/workflows/pipeline.yml | awk -F"'" '{print $2}')
+          ISSUE_PREFIX=$(grep -m1 'ISSUE_BRANCH_PREFIX' .forgejo/workflows/pipeline.yml | awk -F"'" '{print $2}')
           ISSUE_PREFIX_RE=$(printf '%s' "$ISSUE_PREFIX" | sed 's/[][\\.^$*]/\\&/g')
           echo "Detected: main=$MAIN_BRANCH devops=$DEV_BRANCH issue_prefix=$ISSUE_PREFIX"
           echo "MAIN_BRANCH=$MAIN_BRANCH" >> "$GITHUB_OUTPUT"
@@ -78,7 +78,7 @@ jobs:
           }
 
           CHANGED=0
-          for wf in level-pipeline; do
+          for wf in level-pipeline.reusable; do
             TEMPLATE_FILE="$TEMPLATE_DIR/${wf}.yml"
             LOCAL_FILE="$WORKFLOW_DIR/${wf}.yml"
 

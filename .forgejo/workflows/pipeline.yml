@@ -1,0 +1,27 @@
+# =============================================================================
+# Pipeline — Thin Bootstrap (calls reusable template)
+# =============================================================================
+
+name: Pipeline
+
+on:
+  push:
+    branches: [main, devops, "issue-*"]
+  issues:
+    types: [opened, labeled]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+jobs:
+  pipeline:
+    uses: akinus/devops-pipeline/.forgejo/workflows/level-pipeline.reusable.yml@main
+    with:
+      binary_name: corten
+      version_file: ''
+      runner_label: ${{ vars.RUNNER_LABEL || 'rust-ci' }}
+      container_image: ${{ vars.CONTAINER_IMAGE || '' }}
+    secrets:
+      github_token: ${{ github.token }}
+      tap_token: ${{ secrets.TAP_TOKEN }}
