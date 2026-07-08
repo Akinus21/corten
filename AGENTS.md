@@ -514,6 +514,7 @@ something that merely looks correct.
 ## Step 4: Branch-Specific Action
 
 ### Issue with bug/enhancement label
+**IMPORTANT: When responding to issues, POST COMMENTS DIRECTLY TO THE ISSUE rather than relying on chat. Use the Forgejo API to comment on issues for two-way communication.**
 1. Receive issue report from CI
 2. `git checkout devops`
 3. Implement the fix
@@ -552,6 +553,7 @@ something that merely looks correct.
 6. Exit 0
 
 ### @forgejo-actions mention
+**IMPORTANT: When responding to comments, POST REPLY COMMENTS directly to the issue rather than relying on chat. Use the Forgejo API to comment on issues for two-way communication.**
 1. Parse command from comment body
 2. Execute the requested action
 3. Post reply comment
