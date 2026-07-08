@@ -886,8 +886,10 @@ mod tests {
     #[test]
     fn test_parse_via_temp_file_valid() {
         use std::io::Write;
+        use std::time::{SystemTime, UNIX_EPOCH};
         let temp_dir = std::env::temp_dir();
-        let temp_path = temp_dir.join(format!("fuse_test_{}.conf", std::process::id()));
+        let unique_id = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let temp_path = temp_dir.join(format!("fuse_test_{}_{}.conf", std::process::id(), unique_id));
         
         {
             let mut file = std::fs::File::create(&temp_path).unwrap();
@@ -903,8 +905,10 @@ mod tests {
     #[test]
     fn test_parse_via_temp_file_multiple_lines() {
         use std::io::Write;
+        use std::time::{SystemTime, UNIX_EPOCH};
         let temp_dir = std::env::temp_dir();
-        let temp_path = temp_dir.join(format!("fuse_test_{}.conf", std::process::id()));
+        let unique_id = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let temp_path = temp_dir.join(format!("fuse_test_{}_{}.conf", std::process::id(), unique_id));
         
         {
             let mut file = std::fs::File::create(&temp_path).unwrap();
@@ -923,8 +927,10 @@ mod tests {
     #[test]
     fn test_parse_via_temp_file_missing_option() {
         use std::io::Write;
+        use std::time::{SystemTime, UNIX_EPOCH};
         let temp_dir = std::env::temp_dir();
-        let temp_path = temp_dir.join(format!("fuse_test_{}.conf", std::process::id()));
+        let unique_id = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let temp_path = temp_dir.join(format!("fuse_test_{}_{}.conf", std::process::id(), unique_id));
         
         {
             let mut file = std::fs::File::create(&temp_path).unwrap();
