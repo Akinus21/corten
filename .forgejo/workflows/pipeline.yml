@@ -44,50 +44,23 @@ jobs:
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
 
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          source $HOME/.cargo/env
+
       - name: Install FUSE dev libraries
         run: |
-          set -x
-          echo "=== Debug: Checking environment ==="
-          uname -a
-          cat /etc/os-release 2>/dev/null || echo "No os-release"
-          if command -v apt-get &> /dev/null; then
-            echo "Using apt-get"
-            apt-get update || echo "apt-get update failed"
-            apt-get install -y libfuse3-dev libfuse-dev pkg-config fuse3 || echo "apt-get install failed"
-            dpkg -l | grep -i fuse || echo "No fuse packages found"
-          elif command -v yum &> /dev/null; then
-            echo "Using yum"
-            yum install -y fuse-devel pkg-config
-          elif command -v apk &> /dev/null; then
-            echo "Using apk"
-            apk add fuse-dev pkgconfig fuse3
-          else
-            echo "No known package manager found!"
-            echo "=== Trying to build FUSE from source ==="
-            cd /tmp
-            curl -sL https://github.com/libfuse/libfuse/releases/download fuse_3_13_1.tar.gz -o fuse.tar.gz 2>&1 || wget https://github.com/libfuse/libfuse/releases/download/fuse-3.13.1/fuse-3.13.1.tar.gz 2>&1 || echo "Download failed"
-            tar xzf fuse.tar.gz 2>&1 || echo "Untar failed"
-            cd fuse-3.13.1
-            ./configure 2>&1 || echo "Configure failed"
-            make -j$(nproc) 2>&1 || echo "Make failed"
-            make install 2>&1 || echo "Make install failed"
-            ldconfig 2>&1 || echo "ldconfig failed"
-          fi
-          echo "=== Verifying FUSE installation ==="
-          pkg-config --modversion fuse3 2>&1 || pkg-config --modversion fuse 2>&1 || echo "pkg-config failed"
-          pkg-config --libs fuse3 2>&1 || pkg-config --libs fuse 2>&1 || echo "pkg-config libs failed"
-          which fuse3 || which fuse || echo "fuse binary not found"
-          ls -la /usr/local/lib/pkgconfig/ 2>/dev/null | grep fuse || echo "No fuse.pc in /usr/local/lib/pkgconfig"
-          ls -la /usr/lib/x86_64-linux-gnu/pkgconfig/ 2>/dev/null | grep fuse || ls -la /usr/lib/pkgconfig/ 2>/dev/null | grep fuse || echo "No fuse.pc found"
+          apt-get update && apt-get install -y libfuse3-dev pkg-config fuse3
 
       - name: Build
         run: |
-          set -o pipefail
+          source $HOME/.cargo/env
           cargo build --release --features fuse 2>&1 | tee /tmp/build.log
 
       - name: Test
         run: |
-          set -o pipefail
+          source $HOME/.cargo/env
           cargo test --release --features fuse 2>&1 | tee /tmp/test.log
 
       - name: Report success
@@ -104,8 +77,7 @@ jobs:
 
   orchestrate:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ${{ vars.RUNNER_LABEL || 'rust-ci' }}
-    container: ${{ vars.CONTAINER_IMAGE || '' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         run: |
@@ -124,38 +96,14 @@ jobs:
           git config --global user.name "$BOT_NAME"
           echo "Git configured"
 
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          source $HOME/.cargo/env
+
       - name: Install FUSE dev libraries
         run: |
-          set -x
-          echo "=== Debug: Checking environment ==="
-          uname -a
-          cat /etc/os-release 2>/dev/null || echo "No os-release"
-          ls -la /etc/apt/sources.list.d/ 2>/dev/null || echo "No sources.list.d"
-          cat /etc/apt/sources.list 2>/dev/null | grep -v "^#" | head -5 || echo "No sources"
-          if command -v apt-get &> /dev/null; then
-            echo "Using apt-get"
-            add-apt-repository -y universe 2>/dev/null || true
-            add-apt-repository -y multiverse 2>/dev/null || true
-            apt-get update || echo "apt-get update failed"
-            apt-get install -y libfuse3-dev libfuse-dev pkg-config fuse3 2>&1 || echo "apt-get install result: $?"
-            dpkg -l | grep -i fuse || echo "No fuse packages found"
-            find /usr -name "fuse*.pc" 2>/dev/null
-            find /usr -name "*.h" -path "*/fuse*" 2>/dev/null | head -5
-            export PKG_CONFIG_PATH="/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig:/usr/lib/pkgconfig"
-            pkg-config --modversion fuse3 2>&1 || pkg-config --modversion fuse 2>&1 || echo "pkg-config failed"
-          elif command -v yum &> /dev/null; then
-            echo "Using yum"
-            yum install -y fuse-devel pkg-config
-          elif command -v apk &> /dev/null; then
-            echo "Using apk"
-            apk add fuse-dev pkgconfig fuse3
-          else
-            echo "No known package manager found!"
-            ls -la / | head -20
-          fi
-          echo "=== Verifying FUSE installation ==="
-          pkg-config --modversion fuse3 2>&1 || pkg-config --modversion fuse 2>&1 || echo "pkg-config failed"
-          pkg-config --libs fuse3 2>&1 || pkg-config --libs fuse 2>&1 || echo "pkg-config libs failed"
+          apt-get update && apt-get install -y libfuse3-dev pkg-config fuse3
 
       - name: Build
         run: |
