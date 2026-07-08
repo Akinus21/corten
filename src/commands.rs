@@ -116,6 +116,13 @@ pub fn cmd_tag(file_path: &str, tags_input: &str) {
         }
     };
 
+    let canonical_path = std::fs::canonicalize(file_path)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| {
+            eprintln!("Warning: Could not resolve absolute path for '{}', using as-is. File may not be accessible via FUSE mount.", file_path);
+            file_path.to_string()
+        });
+
     let tag_names: Vec<String> = tags_input.split(',').map(|s| s.trim().to_lowercase()).collect();
     let mut tagged = Vec::new();
     let mut not_found = Vec::new();
@@ -127,7 +134,7 @@ pub fn cmd_tag(file_path: &str, tags_input: &str) {
         match db::get_all_tags(&conn) {
             Ok(tags) => {
                 if let Some((id, _, _)) = tags.iter().find(|(_, n, _)| n == tag_name) {
-                    if let Err(e) = db::tag_file(&conn, file_path, *id) {
+                    if let Err(e) = db::tag_file(&conn, &canonical_path, *id) {
                         eprintln!("Error tagging file: {}", e);
                     } else {
                         tagged.push(tag_name.clone());
@@ -148,7 +155,7 @@ pub fn cmd_tag(file_path: &str, tags_input: &str) {
     }
 
     if !tagged.is_empty() {
-        println!("Tagged '{}' with: {}", file_path, tagged.join(", "));
+        println!("Tagged '{}' with: {}", canonical_path, tagged.join(", "));
     }
 }
 
