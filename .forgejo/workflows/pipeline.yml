@@ -29,7 +29,7 @@ jobs:
 
   verify:
     if: github.event_name == 'push' && github.ref == 'refs/heads/devops'
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.RUNNER_LABEL || 'rust-ci' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,26 +42,14 @@ jobs:
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
 
-      - name: Install Rust
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          source $HOME/.cargo/env
-
-      - name: Install FUSE dev libraries
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends fuse3 libfuse3-dev pkg-config
-          ldconfig
-          pkg-config --modversion fuse3 && echo "FUSE3 found" || echo "FUSE3 not found"
-
       - name: Build
         run: |
-          source $HOME/.cargo/env
+          source $HOME/.cargo/env 2>/dev/null || true
           cargo build --release --features fuse 2>&1 | tee /tmp/build.log
 
       - name: Test
         run: |
-          source $HOME/.cargo/env
+          source $HOME/.cargo/env 2>/dev/null || true
           cargo test --release --features fuse 2>&1 | tee /tmp/test.log
 
       - name: Report success
@@ -78,7 +66,7 @@ jobs:
 
   orchestrate:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.RUNNER_LABEL || 'rust-ci' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -91,26 +79,14 @@ jobs:
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
 
-      - name: Install Rust
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          source $HOME/.cargo/env
-
-      - name: Install FUSE dev libraries
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends fuse3 libfuse3-dev pkg-config
-          ldconfig
-          pkg-config --modversion fuse3 && echo "FUSE3 found" || echo "FUSE3 not found"
-
       - name: Build
         run: |
-          source $HOME/.cargo/env
+          source $HOME/.cargo/env 2>/dev/null || true
           cargo build --release --features fuse 2>&1 | tee /tmp/build.log
 
       - name: Test
         run: |
-          source $HOME/.cargo/env
+          source $HOME/.cargo/env 2>/dev/null || true
           cargo test --release --features fuse 2>&1 | tee /tmp/test.log
 
       - name: Get version
