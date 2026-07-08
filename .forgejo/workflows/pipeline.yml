@@ -47,14 +47,24 @@ jobs:
 
       - name: Install FUSE dev libraries
         run: |
+          echo "=== Checking package manager ==="
           if command -v apt-get &> /dev/null; then
-            apt-get update && apt-get install -y libfuse3-dev libfuse-dev pkg-config fuse3 2>&1 || apt-get install -y libfuse-dev pkg-config 2>&1
+            echo "Using apt-get"
+            apt-get update && apt-get install -y libfuse3-dev libfuse-dev pkg-config fuse3
           elif command -v yum &> /dev/null; then
-            yum install -y fuse-devel pkg-config 2>&1
+            echo "Using yum"
+            yum install -y fuse-devel pkg-config
           elif command -v apk &> /dev/null; then
-            apk add fuse-dev pkgconfig fuse3 2>&1
+            echo "Using apk"
+            apk add fuse-dev pkgconfig fuse3
+          else
+            echo "No known package manager found!"
+            ls -la / | head -20
+            exit 1
           fi
-          pkg-config --libs fuse3 2>&1 || pkg-config --libs fuse 2>&1 || echo "FUSE pkg-config check failed"
+          echo "=== Verifying FUSE installation ==="
+          pkg-config --modversion fuse3 2>&1 || pkg-config --modversion fuse 2>&1
+          pkg-config --libs fuse3 2>&1 || pkg-config --libs fuse 2>&1
 
       - name: Build
         run: |
@@ -102,15 +112,24 @@ jobs:
 
       - name: Install FUSE dev libraries
         run: |
-          echo "Install FUSE dev libraries step starting"
+          echo "=== Checking package manager ==="
           if command -v apt-get &> /dev/null; then
-            apt-get update && apt-get install -y libfuse3-dev libfuse-dev pkg-config fuse3 2>&1 || apt-get install -y libfuse-dev pkg-config 2>&1
+            echo "Using apt-get"
+            apt-get update && apt-get install -y libfuse3-dev libfuse-dev pkg-config fuse3
           elif command -v yum &> /dev/null; then
-            yum install -y fuse-devel pkg-config 2>&1
+            echo "Using yum"
+            yum install -y fuse-devel pkg-config
           elif command -v apk &> /dev/null; then
-            apk add fuse-dev pkgconfig fuse3 2>&1
+            echo "Using apk"
+            apk add fuse-dev pkgconfig fuse3
+          else
+            echo "No known package manager found!"
+            ls -la / | head -20
+            exit 1
           fi
-          pkg-config --libs fuse3 2>&1 || pkg-config --libs fuse 2>&1 || echo "FUSE pkg-config check failed"
+          echo "=== Verifying FUSE installation ==="
+          pkg-config --modversion fuse3 2>&1 || pkg-config --modversion fuse 2>&1
+          pkg-config --libs fuse3 2>&1 || pkg-config --libs fuse 2>&1
 
       - name: Build
         run: |
