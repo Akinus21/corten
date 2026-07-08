@@ -30,7 +30,6 @@ jobs:
   verify:
     if: github.event_name == 'push' && github.ref == 'refs/heads/devops'
     runs-on: ${{ vars.RUNNER_LABEL || 'rust-ci' }}
-    container: ${{ vars.CONTAINER_IMAGE || '' }}
     steps:
       - name: Checkout
         run: |
@@ -47,10 +46,13 @@ jobs:
 
       - name: Install FUSE dev libraries
         run: |
-          echo "=== Checking package manager ==="
+          set -x
+          echo "=== Debug: Checking environment ==="
+          uname -a
           if command -v apt-get &> /dev/null; then
             echo "Using apt-get"
             apt-get update && apt-get install -y libfuse3-dev libfuse-dev pkg-config fuse3
+            dpkg -l | grep -i fuse || echo "No fuse packages found"
           elif command -v yum &> /dev/null; then
             echo "Using yum"
             yum install -y fuse-devel pkg-config
@@ -63,8 +65,10 @@ jobs:
             exit 1
           fi
           echo "=== Verifying FUSE installation ==="
-          pkg-config --modversion fuse3 2>&1 || pkg-config --modversion fuse 2>&1
-          pkg-config --libs fuse3 2>&1 || pkg-config --libs fuse 2>&1
+          pkg-config --modversion fuse3 2>&1 || pkg-config --modversion fuse 2>&1 || echo "pkg-config failed"
+          which fuse3 || which fuse || echo "fuse binary not found"
+          ls -la /usr/lib/x86_64-linux-gnu/pkgconfig/ 2>/dev/null | grep fuse || ls -la /usr/lib/pkgconfig/ 2>/dev/null | grep fuse || echo "No fuse.pc found"
+          ls -la /usr/include/fuse* 2>/dev/null || echo "No fuse.h found"
 
       - name: Build
         run: |
