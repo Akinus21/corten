@@ -32,12 +32,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          git init
-          git remote add origin "https://x-access-token:$GITHUB_TOKEN@${GITHUB_SERVER_URL#https://}/$GITHUB_REPOSITORY.git"
-          git fetch origin "$GITHUB_REF" --depth=1
-          git checkout "$GITHUB_SHA"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Configure git
         run: |
@@ -51,11 +49,15 @@ jobs:
 
       - name: Install FUSE dev libraries
         run: |
-          apt-get update && apt-get install -y libfuse3-dev pkg-config fuse3
+          apt-get update
+          apt-get install -y fuse3 libfuse3-dev pkg-config
+          ln -sf /usr/lib/x86_64-linux-gnu/libfuse3.so.3 /usr/lib/x86_64-linux-gnu/libfuse3.so 2>/dev/null || true
+          ldconfig
 
       - name: Build
         run: |
           source $HOME/.cargo/env
+          pkg-config --modversion fuse3 && echo "FUSE3 found" || echo "FUSE3 not found"
           cargo build --release --features fuse 2>&1 | tee /tmp/build.log
 
       - name: Test
@@ -80,21 +82,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        run: |
-          echo "Checkout step starting"
-          cd "$GITHUB_WORKSPACE"
-          git init
-          git remote add origin "https://x-access-token:$GITHUB_TOKEN@${GITHUB_SERVER_URL#https://}/$GITHUB_REPOSITORY.git"
-          git fetch origin "$GITHUB_REF" --depth=1
-          git checkout "$GITHUB_SHA"
-          echo "Checkout done"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Configure git
         run: |
-          echo "Configure git step starting"
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
-          echo "Git configured"
 
       - name: Install Rust
         run: |
@@ -103,16 +99,20 @@ jobs:
 
       - name: Install FUSE dev libraries
         run: |
-          apt-get update && apt-get install -y libfuse3-dev pkg-config fuse3
+          apt-get update
+          apt-get install -y fuse3 libfuse3-dev pkg-config
+          ln -sf /usr/lib/x86_64-linux-gnu/libfuse3.so.3 /usr/lib/x86_64-linux-gnu/libfuse3.so 2>/dev/null || true
+          ldconfig
 
       - name: Build
         run: |
-          echo "Build step starting"
+          source $HOME/.cargo/env
+          pkg-config --modversion fuse3 && echo "FUSE3 found" || echo "FUSE3 not found"
           cargo build --release --features fuse 2>&1 | tee /tmp/build.log
 
       - name: Test
         run: |
-          echo "Test step starting"
+          source $HOME/.cargo/env
           cargo test --release --features fuse 2>&1 | tee /tmp/test.log
 
       - name: Get version
