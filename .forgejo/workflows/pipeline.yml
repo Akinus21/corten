@@ -47,7 +47,14 @@ jobs:
 
       - name: Install FUSE dev libraries
         run: |
-          apt-get update && apt-get install -y libfuse-dev pkg-config
+          if command -v apt-get &> /dev/null; then
+            apt-get update && apt-get install -y libfuse3-dev libfuse-dev pkg-config fuse3 2>&1 || apt-get install -y libfuse-dev pkg-config 2>&1
+          elif command -v yum &> /dev/null; then
+            yum install -y fuse-devel pkg-config 2>&1
+          elif command -v apk &> /dev/null; then
+            apk add fuse-dev pkgconfig fuse3 2>&1
+          fi
+          pkg-config --libs fuse3 2>&1 || pkg-config --libs fuse 2>&1 || echo "FUSE pkg-config check failed"
 
       - name: Build
         run: |
@@ -96,7 +103,14 @@ jobs:
       - name: Install FUSE dev libraries
         run: |
           echo "Install FUSE dev libraries step starting"
-          apt-get update && apt-get install -y libfuse-dev pkg-config
+          if command -v apt-get &> /dev/null; then
+            apt-get update && apt-get install -y libfuse3-dev libfuse-dev pkg-config fuse3 2>&1 || apt-get install -y libfuse-dev pkg-config 2>&1
+          elif command -v yum &> /dev/null; then
+            yum install -y fuse-devel pkg-config 2>&1
+          elif command -v apk &> /dev/null; then
+            apk add fuse-dev pkgconfig fuse3 2>&1
+          fi
+          pkg-config --libs fuse3 2>&1 || pkg-config --libs fuse 2>&1 || echo "FUSE pkg-config check failed"
 
       - name: Build
         run: |
