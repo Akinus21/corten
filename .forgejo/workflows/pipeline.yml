@@ -126,7 +126,7 @@ jobs:
       - name: Update Cargo.toml
         run: |
           echo "Update Cargo.toml step starting"
-          sed -i "s/^version = \".*\"/version = \"${{ steps.version.outputs.NEW_VERSION }}\"/" Cargo.toml
+          sed -i '/^\[package\]/,/^\[/ { s/^version = ".*"/version = "${{ steps.version.outputs.NEW_VERSION }}"/ }' Cargo.toml
           grep '^version = ' Cargo.toml
 
       - name: Commit and tag
