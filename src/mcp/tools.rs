@@ -17,6 +17,13 @@ type ToolResult<T> = Result<T, String>;
 pub fn tag_file(file_path: &str, tags_input: &str) -> ToolResult<String> {
     let conn = db::init_db().map_err(|e| format!("DB error: {}", e))?;
 
+    let canonical_path = std::fs::canonicalize(file_path)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| {
+            format!("Warning: Could not resolve absolute path for '{}', using as-is. File may not be accessible via FUSE mount.", file_path);
+            file_path.to_string()
+        });
+
     let tag_names: Vec<String> = tags_input
         .split(',')
         .map(|s| s.trim().to_lowercase())
@@ -33,7 +40,7 @@ pub fn tag_file(file_path: &str, tags_input: &str) -> ToolResult<String> {
         let all_tags = db::get_all_tags(&conn).map_err(|e| format!("DB error: {}", e))?;
 
         if let Some((id, _, _)) = all_tags.iter().find(|(_, n, _)| n == tag_name) {
-            db::tag_file(&conn, file_path, *id).map_err(|e| format!("Tag error: {}", e))?;
+            db::tag_file(&conn, &canonical_path, *id).map_err(|e| format!("Tag error: {}", e))?;
             tagged.push(tag_name.clone());
         } else {
             not_found.push(tag_name.clone());
@@ -44,7 +51,7 @@ pub fn tag_file(file_path: &str, tags_input: &str) -> ToolResult<String> {
         return Err(format!("Tags not found: {}. Create them first with corten_add_tag.", not_found.join(", ")));
     }
 
-    Ok(format!("Tagged '{}' with: {}", file_path, tagged.join(", ")))
+    Ok(format!("Tagged '{}' with: {}", canonical_path, tagged.join(", ")))
 }
 
 /// Find files matching a boolean tag query.
