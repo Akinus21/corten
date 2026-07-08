@@ -48,12 +48,12 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          cargo build --release 2>&1 | tee /tmp/build.log
+          cargo build --release --features fuse 2>&1 | tee /tmp/build.log
 
       - name: Test
         run: |
           set -o pipefail
-          cargo test --release 2>&1 | tee /tmp/test.log
+          cargo test --release --features fuse 2>&1 | tee /tmp/test.log
 
       - name: Report success
         if: success()
@@ -92,12 +92,12 @@ jobs:
       - name: Build
         run: |
           echo "Build step starting"
-          cargo build --release 2>&1 | tee /tmp/build.log
+          cargo build --release --features fuse 2>&1 | tee /tmp/build.log
 
       - name: Test
         run: |
           echo "Test step starting"
-          cargo test --release 2>&1 | tee /tmp/test.log
+          cargo test --release --features fuse 2>&1 | tee /tmp/test.log
 
       - name: Get version
         id: version
