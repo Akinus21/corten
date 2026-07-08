@@ -29,7 +29,7 @@ jobs:
 
   verify:
     if: github.event_name == 'push' && github.ref == 'refs/heads/devops'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -50,14 +50,13 @@ jobs:
       - name: Install FUSE dev libraries
         run: |
           apt-get update
-          apt-get install -y fuse3 libfuse3-dev pkg-config
-          ln -sf /usr/lib/x86_64-linux-gnu/libfuse3.so.3 /usr/lib/x86_64-linux-gnu/libfuse3.so 2>/dev/null || true
+          apt-get install -y --no-install-recommends fuse3 libfuse3-dev pkg-config
           ldconfig
+          pkg-config --modversion fuse3 && echo "FUSE3 found" || echo "FUSE3 not found"
 
       - name: Build
         run: |
           source $HOME/.cargo/env
-          pkg-config --modversion fuse3 && echo "FUSE3 found" || echo "FUSE3 not found"
           cargo build --release --features fuse 2>&1 | tee /tmp/build.log
 
       - name: Test
@@ -79,7 +78,7 @@ jobs:
 
   orchestrate:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -100,14 +99,13 @@ jobs:
       - name: Install FUSE dev libraries
         run: |
           apt-get update
-          apt-get install -y fuse3 libfuse3-dev pkg-config
-          ln -sf /usr/lib/x86_64-linux-gnu/libfuse3.so.3 /usr/lib/x86_64-linux-gnu/libfuse3.so 2>/dev/null || true
+          apt-get install -y --no-install-recommends fuse3 libfuse3-dev pkg-config
           ldconfig
+          pkg-config --modversion fuse3 && echo "FUSE3 found" || echo "FUSE3 not found"
 
       - name: Build
         run: |
           source $HOME/.cargo/env
-          pkg-config --modversion fuse3 && echo "FUSE3 found" || echo "FUSE3 not found"
           cargo build --release --features fuse 2>&1 | tee /tmp/build.log
 
       - name: Test
