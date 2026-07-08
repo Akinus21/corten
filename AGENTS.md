@@ -39,6 +39,28 @@ The Forgejo Actions workflow (`.forgejo/workflows/pipeline.yml`) handles CI/CD j
 
 **READ THIS FILE FIRST** after checking out the code. This file may contain overrides or additions specific to this repo.
 
+### CI Runner: rust-ci
+
+This project uses the **rust-ci** runner (configured via `RUNNER_LABEL` variable). This runner:
+- Has Rust and Cargo pre-installed
+- Uses Debian-based Linux
+- **Does NOT have FUSE dev libraries by default**
+
+If the build requires FUSE (e.g., `--features fuse`), you MUST add an install step before the build:
+```yaml
+- name: Install FUSE dev libraries
+  run: |
+    apt-get update && apt-get install -y libfuse-dev pkg-config
+```
+
+### Build Commands
+
+The Corten project requires `--features fuse` to enable FUSE filesystem support:
+```bash
+cargo build --release --features fuse
+cargo test --release --features fuse
+```
+
 ---
 
 ## Quick Start for New Repos
