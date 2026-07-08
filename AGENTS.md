@@ -61,6 +61,14 @@ cargo build --release --features fuse
 cargo test --release --features fuse
 ```
 
+### CRITICAL: Branch Workflow
+
+**ALL changes go to `devops` first for CI verification. NEVER push directly to `main`.**
+
+- Push fixes/features → `devops` → wait for CI → CI passes → merge to `main`
+- `main` receives only tested, verified code
+- Bypassing devops and pushing directly to main is a serious workflow violation
+
 ---
 
 ## Quick Start for New Repos
