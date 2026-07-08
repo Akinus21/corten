@@ -514,6 +514,7 @@ something that merely looks correct.
 ## Step 4: Branch-Specific Action
 
 ### Issue with bug/enhancement label
+**IMPORTANT: When responding to issues, POST COMMENTS DIRECTLY TO THE ISSUE rather than relying on chat. Use the Forgejo API to comment on issues for two-way communication.**
 1. Receive issue report from CI
 2. `git checkout devops`
 3. Implement the fix
@@ -552,6 +553,7 @@ something that merely looks correct.
 6. Exit 0
 
 ### @forgejo-actions mention
+**IMPORTANT: When responding to comments, POST REPLY COMMENTS directly to the issue rather than relying on chat. Use the Forgejo API to comment on issues for two-way communication.**
 1. Parse command from comment body
 2. Execute the requested action
 3. Post reply comment
@@ -571,12 +573,14 @@ When pushing with SSH:
 export GIT_SSH_COMMAND="ssh -i /home/akinus/.ssh/github -o StrictHostKeyChecking=no"
 ```
 
+**Note:** The bot's Forgejo token is available as `$FORGEJOBOT_TOKEN` in the environment. Use this for API operations like posting comments.
+
 ---
 
 ## API Reference
 
 Base: `$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY`
-Auth: `-H "Authorization: token $GITHUB_TOKEN"`
+Auth: `-H "Authorization: token $FORGEJOBOT_TOKEN"`
 
 | Action | Command |
 |--------|---------|
@@ -695,10 +699,12 @@ end
 ### Posting Comments to Issues
 ```bash
 curl -s -X POST "$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUM/comments" \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H "Authorization: token $FORGEJOBOT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"body": "Your comment here"}'
 ```
+
+**IMPORTANT: Always post comments to issues directly rather than relying on chat. Use the Forgejo API for two-way communication.**
 
 ### Posting Comments as Bot
 The bot user that posts comments is configured via `BOT_NAME` and `BOT_EMAIL` variables. Make sure the bot account has permission to comment on issues.
