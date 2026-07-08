@@ -45,6 +45,10 @@ jobs:
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
 
+      - name: Install FUSE dev libraries
+        run: |
+          apt-get update && apt-get install -y libfuse-dev pkg-config
+
       - name: Build
         run: |
           set -o pipefail
@@ -88,6 +92,11 @@ jobs:
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
           echo "Git configured"
+
+      - name: Install FUSE dev libraries
+        run: |
+          echo "Install FUSE dev libraries step starting"
+          apt-get update && apt-get install -y libfuse-dev pkg-config
 
       - name: Build
         run: |
