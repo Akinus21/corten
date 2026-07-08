@@ -1,3 +1,36 @@
+# Corten - Project Overview
+
+## What This Project Is
+
+Corten is a **file tagging system** written in Rust. It lets you organize files using arbitrary labels (tags), search files by tag expressions, and provides multiple interfaces to interact with tagged files.
+
+## Core Components (in priority order)
+
+1. **CLI** - Tag files, list tags, query files by boolean tag expressions (AND, OR, NOT)
+2. **FUSE Filesystem** - Mount a directory as a virtual tagged filesystem; tags stored in extended attributes
+3. **AI Auto-Tagging** - Suggest tags for files using local AI models via Ollama
+4. **MCP Server** - Model Context Protocol server for AI tool integrations
+
+## Tag Taxonomy
+
+Tags support **parent/child relationships**. When a child tag is applied, all parent tags are automatically applied. Example:
+- Tag: `school` (parent)
+- Tag: `art-class` (child of `school`)
+- Applying `art-class` to a file automatically applies both `art-class` AND `school`
+
+## Key Commands
+
+| Command | Purpose |
+|---------|---------|
+| `corten init` | Initialize database |
+| `corten tag <file> --add <tags>` | Add tags to a file |
+| `corten files --tag "query"` | Search files by tag expression |
+| `corten suggest <path>` | Get AI tag suggestions |
+| `corten mount <dir> <mountpoint>` | Mount FUSE filesystem |
+| `corten mcp [port]` | Start MCP server |
+
+---
+
 # Pipeline Orchestration
 
 The Forgejo Actions workflow (`.forgejo/workflows/pipeline.yml`) handles CI/CD jobs. opencode acts as the orchestrator, receiving reports and fixing failures.
