@@ -197,7 +197,8 @@ jobs:
         if: env.BREW_TAP_ENABLED == 'true'
         run: |
           echo "Update homebrew formula step starting"
-          git clone https://${{ env.TAP_TOKEN }}@${{ env.GITHUB_SERVER_URL.replace('https://', '') }}/${{ env.BREW_TAP_REPO }}.git /tmp/tap
+          GITHUB_SERVER_HOST="${GITHUB_SERVER_URL#https://}"
+          git clone "https://${{ env.TAP_TOKEN }}@${GITHUB_SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" /tmp/tap
           cd /tmp/tap
           FORMULA_PATH=$(ls Formula/corten.rb 2>/dev/null || echo "")
           if [ -z "$FORMULA_PATH" ]; then
@@ -216,7 +217,7 @@ jobs:
           cat "$FORMULA_PATH"
           git add -A
           git commit -m "chore: bump corten to v$VER"
-          git push https://${{ env.TAP_TOKEN }}@${{ env.GITHUB_SERVER_URL.replace('https://', '') }}/${{ env.BREW_TAP_REPO }}.git main
+          git push "https://${{ env.TAP_TOKEN }}@${GITHUB_SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" main
           echo "Formula updated and pushed"
 
       - name: Push
