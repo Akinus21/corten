@@ -22,84 +22,101 @@ impl QueryExpr {
         let mut current = String::new();
         let mut in_parens = 0;
 
-        for ch in query.chars() {
+        let chars: Vec<char> = query.chars().collect();
+        let mut i = 0;
+
+        while i < chars.len() {
+            let ch = chars[i];
+
             match ch {
                 '(' => {
                     if !current.is_empty() {
-                        tokens.push(current.clone());
+                        tokens.push(Self::process_token(&current));
                         current.clear();
                     }
                     tokens.push("(".to_string());
                     in_parens += 1;
+                    i += 1;
                 }
-                ')' if in_parens > 0 => {
-                    // Closing parenthesis for an actual opened group
+                ')' => {
                     if !current.is_empty() {
-                        tokens.push(current.clone());
+                        tokens.push(Self::process_token(&current));
                         current.clear();
                     }
                     tokens.push(")".to_string());
                     in_parens -= 1;
-                }
-                ')' => {
-                    // At depth 0, ) is just literal text
-                    current.push(ch);
+                    i += 1;
                 }
                 ' ' | '\t' | '\n' => {
                     if !current.is_empty() {
-                        // Check if this is an operator and uppercase it
-                        let upper = current.to_uppercase();
-                        if upper == "AND" || upper == "OR" || upper == "NOT" {
-                            tokens.push(upper);
-                        } else {
-                            tokens.push(current.clone());
-                        }
+                        tokens.push(Self::process_token(&current));
                         current.clear();
                     }
+                    i += 1;
                 }
-                '/' | ',' => {
-                    // "/" and "," are AND operators when surrounded by whitespace
-                    // i.e., "art / images" or "art , images" tokenizes as "art AND images"
-                    // But "art/images" or "school/art" is a single tag token
+                ',' => {
                     if !current.is_empty() {
-                        tokens.push(current.clone());
+                        tokens.push(Self::process_token(&current));
                         current.clear();
                     }
-                    // Push the operator directly (will be converted to AND/OR below)
-                    tokens.push(ch.to_string());
+                    tokens.push(",".to_string());
+                    i += 1;
                 }
                 '|' => {
-                    // "|" is an OR operator when surrounded by whitespace
                     if !current.is_empty() {
-                        tokens.push(current.clone());
+                        tokens.push(Self::process_token(&current));
                         current.clear();
                     }
                     tokens.push("|".to_string());
+                    i += 1;
                 }
-                _ => current.push(ch),
+                '/' => {
+                    // "/" is AND only when it's a standalone token (surrounded by whitespace)
+                    // "art/images" is a single tag, but "art / images" is art AND images
+                    // Check if this "/" is surrounded by non-whitespace (then it's part of a token)
+                    let prev_is_whitespace = i == 0 || chars[i-1] == ' ' || chars[i-1] == '\t' || chars[i-1] == '\n';
+                    let next_is_whitespace = i + 1 >= chars.len() || chars[i+1] == ' ' || chars[i+1] == '\t' || chars[i+1] == '\n';
+
+                    if prev_is_whitespace && next_is_whitespace {
+                        // Standalone "/" - it's an AND operator
+                        if !current.is_empty() {
+                            tokens.push(Self::process_token(&current));
+                            current.clear();
+                        }
+                        tokens.push("/".to_string());
+                    } else {
+                        // "/" is part of a token (like "art/images")
+                        current.push(ch);
+                    }
+                    i += 1;
+                }
+                _ => {
+                    current.push(ch);
+                    i += 1;
+                }
             }
         }
 
         if !current.is_empty() {
-            let upper = current.to_uppercase();
-            if upper == "AND" || upper == "OR" || upper == "NOT" {
-                tokens.push(upper);
-            } else {
-                tokens.push(current.clone());
-            }
+            tokens.push(Self::process_token(&current));
         }
 
-        // Second pass: convert standalone "/", ",", "|" to AND/OR
-        let mut converted_tokens: Vec<String> = Vec::new();
-        for token in &tokens {
-            match token.as_str() {
-                "/" | "," => converted_tokens.push("AND".to_string()),
-                "|" => converted_tokens.push("OR".to_string()),
-                _ => converted_tokens.push(token.clone()),
-            }
-        }
+        // Convert operators
+        tokens.into_iter()
+            .map(|t| match t.as_str() {
+                "/" | "," => "AND".to_string(),
+                "|" => "OR".to_string(),
+                _ => t,
+            })
+            .collect()
+    }
 
-        converted_tokens
+    fn process_token(s: &str) -> String {
+        let upper = s.to_uppercase();
+        match upper.as_str() {
+            "AND" | "OR" | "NOT" => upper,
+            _ => s.to_string(),
+        }
     }
 
     fn parse_or(tokens: &[String], pos: &mut usize) -> Result<Self, String> {
