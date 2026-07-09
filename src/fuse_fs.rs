@@ -512,7 +512,7 @@ impl Filesystem for CortenFs {
             for (id, tag_name, _) in &tags {
                 // Only show top-level tags at root (no '/' in name)
                 // Filter out .Trash directories (system trash)
-                if !tag_name.contains('/') && !tag_name.starts_with(".Trash") {
+                if !tag_name.contains('/') && !tag_name.contains(".Trash") {
                     all_entries.push((*id as u64 + 10, all_entries.len() as i64, FileType::Directory, tag_name.as_str()));
                 }
             }
@@ -1115,7 +1115,7 @@ impl Filesystem for CortenFs {
                 }
 
                 // Update inode mapping
-                let old_path_str = old_file_path.to_string_lossy();
+                let old_path_str = old_file_path.to_string_lossy().to_string();
                 if let Some(ino) = self.inode_to_path.iter().find(|(_, v)| *v == old_path_str).map(|(k, _)| *k) {
                     self.inode_to_path.insert(ino, new_file_path.to_string_lossy().to_string());
                 }
