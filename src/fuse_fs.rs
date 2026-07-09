@@ -963,27 +963,30 @@ mod tests {
 
     #[test]
     fn test_mount_point_after_set() {
-        clear_mount_point();
-        let test_path = "/tmp/test_corten_mount_point";
-        set_mount_point(test_path.to_string());
-        assert_eq!(get_mount_point(), Some(test_path.to_string()));
+        // Use a unique path to avoid conflicts with parallel tests
+        let test_path = format!("/tmp/test_corten_mount_point_{}", std::process::id());
+        set_mount_point(test_path.clone());
+        assert_eq!(get_mount_point(), Some(test_path.clone()));
         clear_mount_point(); // cleanup
     }
 
     #[test]
     fn test_mount_point_after_clear() {
-        clear_mount_point();
-        set_mount_point("/tmp/test_path".to_string());
+        // Use a unique path to avoid conflicts with parallel tests
+        let test_path = format!("/tmp/test_path_{}", std::process::id());
+        set_mount_point(test_path);
         clear_mount_point();
         assert!(get_mount_point().is_none(), "Mount point should be None after clear");
     }
 
     #[test]
     fn test_mount_point_replaces_previous() {
-        clear_mount_point();
-        set_mount_point("/tmp/first".to_string());
-        set_mount_point("/tmp/second".to_string());
-        assert_eq!(get_mount_point(), Some("/tmp/second".to_string()));
+        // Use unique paths to avoid conflicts with parallel tests
+        let first = format!("/tmp/first_{}", std::process::id());
+        let second = format!("/tmp/second_{}", std::process::id());
+        set_mount_point(first.clone());
+        set_mount_point(second.clone());
+        assert_eq!(get_mount_point(), Some(second));
         clear_mount_point();
     }
 
