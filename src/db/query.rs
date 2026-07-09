@@ -208,31 +208,7 @@ impl QueryExpr {
             Self::Tag(name) => {
                 let safe_name = name.replace('\'', "''");
 
-                // Check if the name contains "/" - if so, it's a hierarchical path search
-                // e.g., "art/images" should only match tags that CONTAIN "art/images" in order
-                // e.g., "school/art" should only match tags containing "school/art" in order
-                if name.contains('/') {
-                    // Hierarchical path search - match tags that contain this path
-                    let path_pattern = format!("%{}%", name);
-                    let tag_exists: bool = conn.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM tags WHERE name LIKE ?1)",
-                        [&path_pattern],
-                        |row| row.get(0),
-                    ).map_err(|e| format!("DB error: {}", e))?;
-
-                    if tag_exists {
-                        return Ok(format!(
-                            "SELECT DISTINCT ft.file_path FROM file_tags ft
-                             JOIN tags t ON ft.tag_id = t.id
-                             WHERE t.name LIKE '%{}%'",
-                            safe_name
-                        ));
-                    } else {
-                        return Ok("SELECT file_path FROM file_tags WHERE 1=0".to_string());
-                    }
-                }
-
-                // Check if tag with exact name exists
+                // Check if tag exists exactly
                 let exact_exists: bool = conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM tags WHERE name = ?1)",
                     [name],
@@ -240,38 +216,36 @@ impl QueryExpr {
                 ).map_err(|e| format!("DB error: {}", e))?;
 
                 if exact_exists {
-                    // Match tags that are either exact or contain this as a component
-                    Ok(format!(
+                    // Exact match - return files with this exact tag OR any child tag
+                    // e.g., query "school" matches "school", "school/art", "school/references"
+                    return Ok(format!(
                         "SELECT DISTINCT ft.file_path FROM file_tags ft
                          JOIN tags t ON ft.tag_id = t.id
                          WHERE t.name = '{}'
-                            OR t.name LIKE '%/{}'",
+                            OR t.name LIKE '{}/%'",
                         safe_name, safe_name
-                    ))
-                } else {
-                    // Tag doesn't exist exactly - check if any tag contains this as a component
-                    let like_pattern1 = format!("%/{}", name);
-                    let like_pattern2 = format!("{}%", name);
-                    let like_pattern3 = format!("%{}%", name);
-                    let component_match_exists: bool = conn.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM tags WHERE name LIKE ?1 OR name LIKE ?2 OR name LIKE ?3)",
-                        [&like_pattern1, &like_pattern2, &like_pattern3],
-                        |row| row.get(0),
-                    ).map_err(|e| format!("DB error: {}", e))?;
-
-                    if component_match_exists {
-                        Ok(format!(
-                            "SELECT DISTINCT ft.file_path FROM file_tags ft
-                             JOIN tags t ON ft.tag_id = t.id
-                             WHERE t.name LIKE '%/{}'
-                                OR t.name LIKE '{}%'
-                                OR t.name LIKE '%/{}%'",
-                            safe_name, safe_name, safe_name
-                        ))
-                    } else {
-                        Ok("SELECT file_path FROM file_tags WHERE 1=0".to_string())
-                    }
+                    ));
                 }
+
+                // Tag doesn't exist - check if any tag starts with this path as a child
+                let like_pattern = format!("{}/%", name);
+                let child_match_exists: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tags WHERE name LIKE ?1)",
+                    [&like_pattern],
+                    |row| row.get(0),
+                ).map_err(|e| format!("DB error: {}", e))?;
+
+                if child_match_exists {
+                    // Match any tag that is a child of this path
+                    return Ok(format!(
+                        "SELECT DISTINCT ft.file_path FROM file_tags ft
+                         JOIN tags t ON ft.tag_id = t.id
+                         WHERE t.name LIKE '{}/%'",
+                        safe_name
+                    ));
+                }
+
+                Ok("SELECT file_path FROM file_tags WHERE 1=0".to_string())
             }
             Self::And(left, right) => {
                 let left_sql = left.to_sql(conn)?;

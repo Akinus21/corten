@@ -29,26 +29,19 @@ pub fn tag_file_with_parents(conn: &Connection, file_path: &str, tag_name: &str)
         return Ok(());
     }
 
-    let mut current_path = String::new();
-
-    for component in components.iter() {
-        if !current_path.is_empty() {
-            current_path.push('/');
-        }
-        current_path.push_str(component);
-
-        if !tag_exists(conn, &current_path)? {
-            get_or_create_tag(conn, &current_path, "")?;
-        }
-
-        let tag_id = conn.query_row(
-            "SELECT id FROM tags WHERE name = ?1",
-            [&current_path],
-            |row| row.get(0),
-        )?;
-
-        tag_file(conn, file_path, tag_id)?;
+    // Only create the exact tag, not parent tags
+    // Parent tags must be created separately if needed
+    if !tag_exists(conn, tag_name)? {
+        get_or_create_tag(conn, tag_name, "")?;
     }
+
+    let tag_id = conn.query_row(
+        "SELECT id FROM tags WHERE name = ?1",
+        [tag_name],
+        |row| row.get(0),
+    )?;
+
+    tag_file(conn, file_path, tag_id)?;
 
     Ok(())
 }
