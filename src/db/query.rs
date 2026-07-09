@@ -38,13 +38,17 @@ impl QueryExpr {
                     in_parens += 1;
                     i += 1;
                 }
-                ')' => {
+                ')' if in_parens > 0 => {
                     if !current.is_empty() {
                         tokens.push(Self::process_token(&current));
                         current.clear();
                     }
                     tokens.push(")".to_string());
                     in_parens -= 1;
+                    i += 1;
+                }
+                ')' => {
+                    current.push(ch);
                     i += 1;
                 }
                 ' ' | '\t' | '\n' => {
@@ -71,21 +75,16 @@ impl QueryExpr {
                     i += 1;
                 }
                 '/' => {
-                    // "/" is AND only when it's a standalone token (surrounded by whitespace)
-                    // "art/images" is a single tag, but "art / images" is art AND images
-                    // Check if this "/" is surrounded by non-whitespace (then it's part of a token)
                     let prev_is_whitespace = i == 0 || chars[i-1] == ' ' || chars[i-1] == '\t' || chars[i-1] == '\n';
                     let next_is_whitespace = i + 1 >= chars.len() || chars[i+1] == ' ' || chars[i+1] == '\t' || chars[i+1] == '\n';
 
                     if prev_is_whitespace && next_is_whitespace {
-                        // Standalone "/" - it's an AND operator
                         if !current.is_empty() {
                             tokens.push(Self::process_token(&current));
                             current.clear();
                         }
                         tokens.push("/".to_string());
                     } else {
-                        // "/" is part of a token (like "art/images")
                         current.push(ch);
                     }
                     i += 1;
@@ -101,7 +100,6 @@ impl QueryExpr {
             tokens.push(Self::process_token(&current));
         }
 
-        // Convert operators
         tokens.into_iter()
             .map(|t| match t.as_str() {
                 "/" | "," => "AND".to_string(),
