@@ -1072,6 +1072,56 @@ impl Filesystem for CortenFs {
                     }
                 }
             }
+            reply.error(ENOENT);
+            return;
+        }
+
+        // Handle move between tag directories
+        if parent > 10 && newparent > 10 && parent != newparent {
+            eprintln!("FUSE rename: detecting move between tag directories");
+
+            // Get source tag name
+            let source_tag_id = (parent - 10) as i64;
+            let source_tag_name = if let Ok(tags) = db::get_all_tags(&self.db) {
+                tags.iter().find(|(id, _, _)| *id == source_tag_id).map(|(_, n, _)| n.clone())
+            } else {
+                None
+            };
+
+            // Get destination tag name
+            let dest_tag_id = (newparent - 10) as i64;
+            let dest_tag_name = if let Ok(tags) = db::get_all_tags(&self.db) {
+                tags.iter().find(|(id, _, _)| *id == dest_tag_id).map(|(_, n, _)| n.clone())
+            } else {
+                None
+            };
+
+            if let (Some(st_name), Some(dt_name)) = (source_tag_name, dest_tag_name) {
+                // Construct the file path
+                let docs_dir = dirs::home_dir().unwrap_or_default().join("Documents");
+                let old_file_path = docs_dir.join(name_str.as_ref());
+                let new_file_path = docs_dir.join(newname_str.as_ref());
+
+                // Untag from source
+                if let Ok(_) = db::untag_file(&self.db, &old_file_path.to_string_lossy(), &st_name) {
+                    eprintln!("FUSE rename: untagged '{}' from file {:?}", st_name, old_file_path);
+                }
+
+                // Tag with destination (only the exact tag, not parents)
+                if let Err(e) = db::tag_file_with_parents(&self.db, &new_file_path.to_string_lossy(), &dt_name) {
+                    eprintln!("FUSE rename: failed to tag file with '{}': {}", dt_name, e);
+                } else {
+                    eprintln!("FUSE rename: tagged file with '{}'", dt_name);
+                }
+
+                // Update inode mapping
+                if let Some(ino) = self.inode_to_path.iter().find(|(_, v)| *v == old_file_path.to_string_lossy()).map(|(k, _)| *k) {
+                    self.inode_to_path.insert(ino, new_file_path.to_string_lossy().to_string());
+                }
+
+                reply.ok();
+                return;
+            }
         }
 
         reply.error(ENOENT);
