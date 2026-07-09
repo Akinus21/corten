@@ -665,7 +665,7 @@ mod tests {
         let conn = create_test_db();
         let expr = QueryExpr::Tag("work".to_string());
         let sql = expr.to_sql(&conn).unwrap();
-        assert!(sql.contains("SELECT file_path FROM file_tags"));
+        assert!(sql.contains("SELECT DISTINCT ft.file_path FROM file_tags"));
         assert!(sql.contains("WHERE name = 'work'"));
     }
 
