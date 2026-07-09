@@ -144,6 +144,21 @@ pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str)
     Ok(())
 }
 
+/// Delete a tag and all its file associations
+pub fn delete_tag(conn: &Connection, name: &str) -> Result<()> {
+    if let Some((tag_id, _, _)) = get_tag_by_name(conn, name)? {
+        conn.execute(
+            "DELETE FROM file_tags WHERE tag_id = ?1",
+            [&tag_id.to_string()],
+        )?;
+        conn.execute(
+            "DELETE FROM tags WHERE id = ?1",
+            [&tag_id.to_string()],
+        )?;
+    }
+    Ok(())
+}
+
 /// Get a tag by its ID
 #[cfg(test)]
 pub fn get_tag_by_id(conn: &Connection, tag_id: i64) -> Result<Option<(i64, String, String)>> {
