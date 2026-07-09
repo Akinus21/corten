@@ -15,10 +15,11 @@ use rusqlite::{Connection, Result};
 use std::path::PathBuf;
 
 #[allow(unused_imports)]
-pub use files::{get_all_file_tags, get_tags_for_file, tag_file};
+pub use files::{get_all_file_tags, get_tags_for_file, tag_file, tag_file_with_parents};
 pub use query::query_files;
 pub use tags::{
-    create_tag, get_all_tags, get_tag_by_name, update_tag,
+    create_tag, create_tag_with_parents, create_tag_with_parents_single_desc,
+    get_all_tags, get_or_create_tag, get_tag_by_name, parse_tag_path, tag_exists, update_tag,
 };
 
 /// Get the database file path

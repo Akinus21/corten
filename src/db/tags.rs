@@ -1,8 +1,37 @@
 //! Tag CRUD operations
+//!
+//! Tags support hierarchical naming using `/` or `.` as separators.
+//! For example, `school/art/images` creates tags: `school`, `school/art`, and `school/art/images`.
+//! Each component tag can have its own description.
 
 use rusqlite::{Connection, Result};
 
-/// Create a new tag
+/// Parse a tag path into its component parts.
+/// Handles both `/` and `.` as separators.
+/// e.g., "school/art/images" -> ["school", "art", "images"]
+/// e.g., "school.art.images" -> ["school", "art", "images"]
+/// e.g., "school" -> ["school"]
+pub fn parse_tag_path(path: &str) -> Vec<&str> {
+    if path.contains('/') {
+        path.split('/').filter(|s| !s.is_empty()).collect()
+    } else if path.contains('.') {
+        path.split('.').filter(|s| !s.is_empty()).collect()
+    } else {
+        vec![path]
+    }
+}
+
+/// Check if a tag with the exact name exists (case-insensitive)
+pub fn tag_exists(conn: &Connection, name: &str) -> Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tags WHERE name = ?1 COLLATE NOCASE",
+        [name],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+/// Create a new tag (does not create parent component tags)
 pub fn create_tag(conn: &Connection, name: &str, description: &str) -> Result<i64> {
     conn.execute(
         "INSERT OR IGNORE INTO tags (name, description) VALUES (?1, ?2)",
@@ -14,6 +43,87 @@ pub fn create_tag(conn: &Connection, name: &str, description: &str) -> Result<i6
         |row| row.get(0),
     )?;
     Ok(id)
+}
+
+/// Get or create a single tag, returning its ID.
+/// Does NOT create parent component tags.
+pub fn get_or_create_tag(conn: &Connection, name: &str, description: &str) -> Result<i64> {
+    if let Some((id, _, existing_desc)) = get_tag_by_name(conn, name)? {
+        if existing_desc.is_empty() && !description.is_empty() {
+            update_tag(conn, id, name, description)?;
+        }
+        return Ok(id);
+    }
+    create_tag(conn, name, description)
+}
+
+/// Create a tag with all its parent component tags.
+/// For "school/art/images" with descriptions ["School", "Art class", "Images"]:
+///   - Creates "school" with "School" if not exists
+///   - Creates "school/art" with "Art class" if not exists
+///   - Creates "school/art/images" with "Images" if not exists
+/// Returns the ID of the full path tag.
+///
+/// # Arguments
+/// * `conn` - Database connection
+/// * `full_path` - The full tag path (e.g., "school/art/images")
+/// * `descriptions` - Descriptions for each level; if shorter than the number of
+///   components, remaining levels use the last provided description
+///
+/// # Returns
+/// The ID of the created (or existing) full path tag
+pub fn create_tag_with_parents(
+    conn: &Connection,
+    full_path: &str,
+    descriptions: &[&str],
+) -> Result<i64> {
+    let components = parse_tag_path(full_path);
+    if components.is_empty() {
+        return create_tag(conn, full_path, "");
+    }
+
+    let mut current_path = String::new();
+    let mut last_desc = "";
+
+    for (i, component) in components.iter().enumerate() {
+        if !current_path.is_empty() {
+            current_path.push('/');
+        }
+        current_path.push_str(component);
+
+        let desc = descriptions.get(i).copied().unwrap_or(last_desc);
+        last_desc = desc;
+
+        get_or_create_tag(conn, &current_path, desc)?;
+    }
+
+    get_tag_by_name(conn, full_path).map(|opt| opt.map(|(id, _, _)| id).unwrap_or(0))
+}
+
+/// Create a tag with all its parent component tags, using a single description for all levels.
+/// Convenience function when all levels share the same description.
+pub fn create_tag_with_parents_single_desc(
+    conn: &Connection,
+    full_path: &str,
+    description: &str,
+) -> Result<i64> {
+    let components = parse_tag_path(full_path);
+    if components.is_empty() {
+        return create_tag(conn, full_path, description);
+    }
+
+    let mut current_path = String::new();
+
+    for component in components.iter() {
+        if !current_path.is_empty() {
+            current_path.push('/');
+        }
+        current_path.push_str(component);
+
+        get_or_create_tag(conn, &current_path, description)?;
+    }
+
+    get_tag_by_name(conn, full_path).map(|opt| opt.map(|(id, _, _)| id).unwrap_or(0))
 }
 
 /// Get all tags
