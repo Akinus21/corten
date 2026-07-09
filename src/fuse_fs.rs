@@ -1029,6 +1029,53 @@ impl Filesystem for CortenFs {
             }
         }
     }
+
+    fn rename(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, _flags: u32, reply: fuse::ReplyEmpty) {
+        let name_str = name.to_string_lossy();
+        let newname_str = newname.to_string_lossy();
+
+        eprintln!("FUSE rename: parent={}, name='{}' -> newparent={}, newname='{}'", parent, name_str, newparent, newname_str);
+
+        // Handle "move to trash" - when file manager deletes, it renames to .Trash-1000/filename
+        if newname_str.starts_with(".Trash") {
+            eprintln!("FUSE rename: detecting move to trash for '{}'", name_str);
+
+            // Find which tag directory we're in (parent)
+            if parent > 10 {
+                let tag_id = (parent - 10) as i64;
+                if let Ok(tags) = db::get_all_tags(&self.db) {
+                    if let Some((_, tag_name, _)) = tags.iter().find(|(id, _, _)| *id == tag_id) {
+                        // Construct the file path
+                        let docs_dir = dirs::home_dir().unwrap_or_default().join("Documents");
+                        let file_path = docs_dir.join(name_str.as_ref());
+
+                        // Remove the tag from the file
+                        if let Ok(_) = db::untag_file(&self.db, &file_path.to_string_lossy(), tag_name) {
+                            eprintln!("FUSE rename: untagged '{}' from file {:?}", tag_name, file_path);
+                        }
+
+                        // Check if file has no more tags
+                        if let Ok(file_tags) = db::get_file_tags(&self.db, &file_path.to_string_lossy()) {
+                            if file_tags.is_empty() {
+                                // File has no more tags - delete the actual file
+                                if std::fs::remove_file(&file_path).is_ok() {
+                                    eprintln!("FUSE rename: deleted actual file {:?}", file_path);
+                                }
+                            }
+                        }
+
+                        // Remove from inode mapping
+                        self.inode_to_path.retain(|_, v| v != &file_path.to_string_lossy().to_string());
+
+                        reply.ok();
+                        return;
+                    }
+                }
+            }
+        }
+
+        reply.error(ENOENT);
+    }
 }
 
 pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
@@ -1322,52 +1369,5 @@ mod tests {
         assert!(parse_fuse_config_content(&content).is_err());
         
         std::fs::remove_file(&temp_path).ok();
-    }
-
-    fn rename(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, _flags: u32, reply: fuse::ReplyEmpty) {
-        let name_str = name.to_string_lossy();
-        let newname_str = newname.to_string_lossy();
-
-        eprintln!("FUSE rename: parent={}, name='{}' -> newparent={}, newname='{}'", parent, name_str, newparent, newname_str);
-
-        // Handle "move to trash" - when file manager deletes, it renames to .Trash-1000/filename
-        if newname_str.starts_with(".Trash") {
-            eprintln!("FUSE rename: detecting move to trash for '{}'", name_str);
-
-            // Find which tag directory we're in (parent)
-            if parent > 10 {
-                let tag_id = (parent - 10) as i64;
-                if let Ok(tags) = db::get_all_tags(&self.db) {
-                    if let Some((_, tag_name, _)) = tags.iter().find(|(id, _, _)| *id == tag_id) {
-                        // Construct the file path
-                        let docs_dir = dirs::home_dir().unwrap_or_default().join("Documents");
-                        let file_path = docs_dir.join(name_str.as_ref());
-
-                        // Remove the tag from the file
-                        if let Ok(_) = db::untag_file(&self.db, &file_path.to_string_lossy(), tag_name) {
-                            eprintln!("FUSE rename: untagged '{}' from file {:?}", tag_name, file_path);
-                        }
-
-                        // Check if file has no more tags
-                        if let Ok(file_tags) = db::get_file_tags(&self.db, &file_path.to_string_lossy()) {
-                            if file_tags.is_empty() {
-                                // File has no more tags - delete the actual file
-                                if std::fs::remove_file(&file_path).is_ok() {
-                                    eprintln!("FUSE rename: deleted actual file {:?}", file_path);
-                                }
-                            }
-                        }
-
-                        // Remove from inode mapping
-                        self.inode_to_path.retain(|_, v| v != &file_path.to_string_lossy().to_string());
-
-                        reply.ok();
-                        return;
-                    }
-                }
-            }
-        }
-
-        reply.error(ENOENT);
     }
 }
