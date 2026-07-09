@@ -2,7 +2,7 @@
 
 use crate::db;
 use fuse::{
-    FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
+    FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry, ReplyWrite,
 };
 use libc::{ENOENT, ENOSYS};
 use std::collections::HashMap;
@@ -756,6 +756,39 @@ impl Filesystem for CortenFs {
 
         // For tag directories (ino > 10), return empty data
         reply.data(&[])
+    }
+
+    fn write(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, data: &[u8], _lock_owner: i32, _flags: i32, reply: fuse::ReplyWrite) {
+        eprintln!("FUSE write: ino={}, offset={}, size={}", ino, offset, data.len());
+
+        if let Some(path) = self.inode_to_path.get(&ino) {
+            let existing = std::fs::read(path).unwrap_or_default();
+            let mut new_content = existing;
+            
+            let offset = offset as usize;
+            if offset > new_content.len() {
+                new_content.resize(offset, 0);
+            }
+            
+            if offset + data.len() > new_content.len() {
+                new_content.resize(offset + data.len(), 0);
+            }
+            new_content[offset..offset + data.len()].copy_from_slice(data);
+            
+            match std::fs::write(path, &new_content) {
+                Ok(_) => {
+                    eprintln!("FUSE write: wrote {} bytes to {}", data.len(), path);
+                    reply.written(data.len() as u32);
+                }
+                Err(e) => {
+                    eprintln!("FUSE write: failed to write to {}: {}", path, e);
+                    reply.error(ENOENT);
+                }
+            }
+            return;
+        }
+        
+        reply.error(ENOENT);
     }
 
     fn mkdir(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, mode: u32, _umask: u32, reply: fuse::ReplyEntry) {
