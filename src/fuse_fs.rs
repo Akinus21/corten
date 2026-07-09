@@ -758,7 +758,7 @@ impl Filesystem for CortenFs {
         reply.data(&[])
     }
 
-    fn write(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, data: &[u8], _lock_owner: i32, _flags: i32, reply: fuse::ReplyWrite) {
+    fn write(&mut self, _req: &fuse::Request, ino: u64, _fh: u64, offset: i64, data: &[u8], _write_flags: u32, _flags: i32, _lock_owner: Option<u64>, reply: fuse::ReplyWrite) {
         eprintln!("FUSE write: ino={}, offset={}, size={}", ino, offset, data.len());
 
         if let Some(path) = self.inode_to_path.get(&ino) {
