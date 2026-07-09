@@ -711,7 +711,7 @@ impl Filesystem for CortenFs {
         reply.data(&[])
     }
 
-    fn mkdir(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, mode: u32, reply: fuse::ReplyEntry) {
+    fn mkdir(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, mode: u32, _umask: u32, reply: fuse::ReplyEntry) {
         eprintln!("FUSE mkdir: parent={}, name={}, mode={:#o}", parent, name.to_string_lossy(), mode);
 
         let name_str = name.to_string_lossy().to_string();
