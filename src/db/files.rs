@@ -2,6 +2,8 @@
 
 use rusqlite::{Connection, Result};
 
+use crate::db::tags::{get_or_create_tag, parse_tag_path, tag_exists};
+
 /// Associate a file with a tag
 pub fn tag_file(conn: &Connection, file_path: &str, tag_id: i64) -> Result<()> {
     conn.execute(
@@ -9,6 +11,68 @@ pub fn tag_file(conn: &Connection, file_path: &str, tag_id: i64) -> Result<()> {
         [file_path, &tag_id.to_string()],
     )?;
     Ok(())
+}
+
+/// Tag a file with a hierarchical tag and all its parent component tags.
+/// For example, tagging with "school/art/images" will tag the file with:
+/// - school
+/// - art
+/// - images
+/// - school/art
+/// - school/art/images
+///
+/// This ensures that querying for any component tag will find the file.
+pub fn tag_file_with_parents(conn: &Connection, file_path: &str, tag_name: &str) -> Result<()> {
+    let components = parse_tag_path(tag_name);
+
+    if components.is_empty() {
+        return Ok(());
+    }
+
+    let mut current_path = String::new();
+
+    for component in components.iter() {
+        if !current_path.is_empty() {
+            current_path.push('/');
+        }
+        current_path.push_str(component);
+
+        if !tag_exists(conn, &current_path)? {
+            get_or_create_tag(conn, &current_path, "")?;
+        }
+
+        let tag_id = conn.query_row(
+            "SELECT id FROM tags WHERE name = ?1",
+            [&current_path],
+            |row| row.get(0),
+        )?;
+
+        tag_file(conn, file_path, tag_id)?;
+    }
+
+    Ok(())
+}
+
+/// Get all tag IDs that are components (ancestors) of a given tag path.
+/// For "school/art/images", returns IDs for: school, art, images, school/art, school/art/images
+pub fn get_all_component_tag_ids(conn: &Connection, tag_name: &str) -> Result<Vec<i64>> {
+    let components = parse_tag_path(tag_name);
+    let mut ids = Vec::new();
+
+    let mut current_path = String::new();
+
+    for component in components.iter() {
+        if !current_path.is_empty() {
+            current_path.push('/');
+        }
+        current_path.push_str(component);
+
+        if let Some((id, _, _)) = crate::db::tags::get_tag_by_name(conn, &current_path)? {
+            ids.push(id);
+        }
+    }
+
+    Ok(ids)
 }
 
 /// Get all tags for a file

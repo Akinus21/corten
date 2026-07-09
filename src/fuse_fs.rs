@@ -52,6 +52,62 @@ fn system_time_now() -> SystemTime {
     SystemTime::now()
 }
 
+/// Prompt user for a tag description using zenity or CLI fallback.
+/// Returns the description string (may be empty if user didn't provide one).
+pub fn prompt_for_description(tag_name: &str) -> String {
+    // Try zenity first (GUI prompt)
+    let zenity_output = Command::new("zenity")
+        .args(["--entry", "--title=Corten Tag Description", "--text", &format!("Enter description for tag '{}':", tag_name)])
+        .output();
+
+    if let Ok(output) = zenity_output {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+
+    // Fallback to terminal prompt using a transient terminal
+    // Try using xterm or fallback to simple stdin read via script trick
+    let cli_prompt = format!("Enter description for tag '{}': ", tag_name);
+
+    // Try opening a terminal window with the prompt
+    let term_output = Command::new("xterm")
+        .args(["-e", &format!("read -p '{}' desc; echo $desc", cli_prompt)])
+        .output();
+
+    if let Ok(output) = term_output {
+        if output.status.success() {
+            return String::from_utf8_lossy(&output.stdout).trim().to_string();
+        }
+    }
+
+    // Final fallback: use the terminal directly via script
+    let script_output = Command::new("script")
+        .args(["-q", "-c", &format!("echo '{}'; read desc; echo $desc", cli_prompt), "/dev/null"])
+        .output();
+
+    if let Ok(output) = script_output {
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !text.is_empty() {
+            return text;
+        }
+    }
+
+    String::new()
+}
+
+/// Check if zenity is available
+pub fn is_zenity_available() -> bool {
+    Command::new("which")
+        .arg("zenity")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
 /// Parse FUSE config content and validate it contains 'user_allow_other'.
 /// Returns Ok(()) if the option is found (uncommented), Err with description otherwise.
 #[allow(dead_code)]
@@ -564,11 +620,12 @@ impl Filesystem for CortenFs {
         if parent > 10 {
             // Creating a file in a tag directory
             let tag_id = (parent - 10) as i64;
-            let _tag_name = match db::get_all_tags(&self.db) {
+            let tag_name = match db::get_all_tags(&self.db) {
                 Ok(tags) => tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()),
                 Err(_) => None,
             };
-            let Some(_tag_name) = _tag_name else {
+            let Some(tag_name) = tag_name else {
+                eprintln!("FUSE mknod: tag with id {} not found", tag_id);
                 reply.error(ENOENT);
                 return;
             };
@@ -588,10 +645,11 @@ impl Filesystem for CortenFs {
                 }
             }
 
-            // TODO: Add to database using db::add_file_tag(&self.db, &file_path.to_string_lossy(), tag_id, &_tag_name)
-            // if let Err(e) = db::add_file_tag(&self.db, &file_path.to_string_lossy(), tag_id, &_tag_name) {
-            //     eprintln!("FUSE mknod: failed to tag file: {}", e);
-            // }
+            // Tag the file with the tag and all its parent component tags
+            if let Err(e) = db::tag_file_with_parents(&self.db, &file_path.to_string_lossy(), &tag_name) {
+                eprintln!("FUSE mknod: failed to tag file: {}", e);
+                // Continue anyway - file is created, just not tagged
+            }
 
             // Calculate inode
             let base_file_ino: u64 = 10000 + ((parent - 10) as u64 * 1000);
@@ -651,6 +709,120 @@ impl Filesystem for CortenFs {
 
         // For tag directories (ino > 10), return empty data
         reply.data(&[])
+    }
+
+    fn mkdir(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, mode: u32, _umask: u32, reply: fuse::ReplyEntry) {
+        eprintln!("FUSE mkdir: parent={}, name={}, mode={:#o}", parent, name.to_string_lossy(), mode);
+
+        let name_str = name.to_string_lossy().to_string();
+        let full_path: String;
+
+        if parent == 1 {
+            // Creating at root level - the full path is just the name
+            full_path = name_str.clone();
+        } else if parent > 10 {
+            // Creating in a tag directory - need to find the parent's tag path
+            let parent_tag_id = (parent - 10) as i64;
+            if let Ok(tags) = db::get_all_tags(&self.db) {
+                if let Some((_, parent_tag_name, _)) = tags.iter().find(|(id, _, _)| *id == parent_tag_id) {
+                    full_path = format!("{}/{}", parent_tag_name, name_str);
+                } else {
+                    eprintln!("FUSE mkdir: parent tag {} not found", parent_tag_id);
+                    reply.error(ENOENT);
+                    return;
+                }
+            } else {
+                reply.error(ENOENT);
+                return;
+            }
+        } else {
+            eprintln!("FUSE mkdir: invalid parent={}", parent);
+            reply.error(ENOSYS);
+            return;
+        }
+
+        eprintln!("FUSE mkdir: full_path='{}'", full_path);
+
+        // Check if a tag with this exact name already exists
+        if let Ok(Some(_)) = db::get_tag_by_name(&self.db, &full_path) {
+            eprintln!("FUSE mkdir: tag '{}' already exists", full_path);
+            reply.error(ENOENT);
+            return;
+        }
+
+        // For nested paths, we need to create component tags if they don't exist
+        // and prompt for description for the NEW levels only
+        let components: Vec<&str> = if full_path.contains('/') {
+            full_path.split('/').collect()
+        } else {
+            vec![full_path.as_str()]
+        };
+
+        // Find which levels already exist
+        let mut current_path = String::new();
+        let mut first_new_index = components.len();
+
+        for (i, component) in components.iter().enumerate() {
+            if !current_path.is_empty() {
+                current_path.push('/');
+            }
+            current_path.push_str(component);
+
+            if db::get_tag_by_name(&self.db, &current_path).ok().flatten().is_none() {
+                first_new_index = i;
+                break;
+            }
+        }
+
+        // Prompt for description for each new level
+        let mut descriptions: Vec<String> = Vec::new();
+        for i in first_new_index..components.len() {
+            let prompt_path = components[i..].join("/");
+            let desc = prompt_for_description(&prompt_path);
+            descriptions.push(desc);
+        }
+
+        // Create the full tag hierarchy
+        let desc_refs: Vec<&str> = descriptions.iter().map(|s| s.as_str()).collect();
+        match db::create_tag_with_parents(&self.db, &full_path, &desc_refs) {
+            Ok(_) => {
+                eprintln!("FUSE mkdir: created tag hierarchy '{}'", full_path);
+
+                // Return the inode for the new directory
+                let ts = system_time_now();
+                let tag_id = match db::get_tag_by_name(&self.db, &full_path) {
+                    Ok(Some((id, _, _))) => id,
+                    _ => {
+                        reply.error(ENOENT);
+                        return;
+                    }
+                };
+
+                let attr = FileAttr {
+                    ino: (tag_id + 10) as u64,
+                    size: 4096,
+                    blocks: 1,
+                    blksize: 512,
+                    atime: ts,
+                    mtime: ts,
+                    ctime: ts,
+                    crtime: ts,
+                    kind: FileType::Directory,
+                    perm: (mode & 0o777) as u16,
+                    nlink: 2,
+                    uid: 0,
+                    gid: 0,
+                    rdev: 0,
+                    flags: 0,
+                };
+                let ttl = Duration::from_secs(3600);
+                reply.entry(&ttl, &attr, 0);
+            }
+            Err(e) => {
+                eprintln!("FUSE mkdir: failed to create tag '{}': {}", full_path, e);
+                reply.error(ENOENT);
+            }
+        }
     }
 }
 
