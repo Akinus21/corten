@@ -1149,6 +1149,7 @@ pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
     fuse::mount2(CortenFs::new(), &Path::new(mount_path), &[
         fuse::MountOption::AutoUnmount,
         fuse::MountOption::AllowOther,
+        fuse::MountOption::MaxReadahead(1024 * 1024),  // 1MB readahead
     ])
         .map_err(|e| format!("FUSE mount error: {}", e))?;
 
