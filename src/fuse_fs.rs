@@ -206,7 +206,7 @@ impl Filesystem for CortenFs {
                 }
             }
         } else if parent > 10 {
-            // Parent is a tag directory (ino > 10), look for files within it
+            // Parent is a tag directory (ino > 10), look for files or child tags within it
             let tag_id = (parent - 10) as i64;
             let tag_name = match db::get_all_tags(&self.db) {
                 Ok(tags) => tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()),
@@ -217,10 +217,42 @@ impl Filesystem for CortenFs {
                 return;
             };
 
-            // Search for file in this tag by filename
             // Unescape the lookup name since shell passes escaped filenames (e.g., "file\\ name.txt")
             let unescaped_lookup_name = unescape_filename(&name_str);
             let lookup_name = unescaped_lookup_name.as_str();
+
+            // First, check if this is a child tag (e.g., looking up "references" when parent is "school")
+            let child_tag_name = format!("{}/{}", tag_name, lookup_name);
+            if let Ok(all_tags) = db::get_all_tags(&self.db) {
+                if let Some((child_id, _, _)) = all_tags.iter().find(|(_, n, _)| *n == child_tag_name) {
+                    // Found a child tag - return its inode
+                    let child_ino = *child_id as u64 + 10;
+                    eprintln!("DEBUG lookup: found child tag {} with ino={}", child_tag_name, child_ino);
+                    let ts = system_time_now();
+                    let attr = FileAttr {
+                        ino: child_ino,
+                        size: 0,
+                        blocks: 1,
+                        blksize: 512,
+                        atime: ts,
+                        mtime: ts,
+                        ctime: ts,
+                        crtime: ts,
+                        kind: FileType::Directory,
+                        perm: 0o755,
+                        nlink: 2,
+                        uid: 0,
+                        gid: 0,
+                        rdev: 0,
+                        flags: 0,
+                    };
+                    let ttl = Duration::from_secs(3600);
+                    reply.entry(&ttl, &attr, 0);
+                    return;
+                }
+            }
+
+            // Search for file in this tag by filename
             eprintln!("DEBUG lookup: looking for filename={:?} in tag={}", lookup_name, tag_name);
             if let Ok(file_tags) = db::get_all_file_tags(&self.db) {
                 // First loop: find the matching file
@@ -449,8 +481,10 @@ impl Filesystem for CortenFs {
             ];
             let mut all_entries: Vec<(u64, i64, FileType, &str)> = entries;
             for (id, tag_name, _) in &tags {
-                // Use actual position in all_entries as cookie (2, 3, 4...)
-                all_entries.push((*id as u64 + 10, all_entries.len() as i64, FileType::Directory, tag_name.as_str()));
+                // Only show top-level tags at root (no '/' in name)
+                if !tag_name.contains('/') {
+                    all_entries.push((*id as u64 + 10, all_entries.len() as i64, FileType::Directory, tag_name.as_str()));
+                }
             }
 
             // DEBUG: detailed output before iteration
@@ -516,6 +550,19 @@ impl Filesystem for CortenFs {
                         .unwrap_or_else(|| file_path.clone());
                     self.inode_to_path.insert(file_ino, file_path.clone());
                     all_entries.push((file_ino, all_entries.len() as i64, FileType::RegularFile, file_name));
+                }
+            }
+
+            // Add child tags as subdirectories
+            if let Ok(all_tags) = db::get_all_tags(&self.db) {
+                let prefix = format!("{}/", tag_name);
+                for (child_id, child_name, _) in &all_tags {
+                    if child_name.starts_with(&prefix) {
+                        let child_ino = *child_id as u64 + 10;
+                        // Get just the child name without the prefix (e.g., "references" from "school/references")
+                        let child_short_name = &child_name[prefix.len()..];
+                        all_entries.push((child_ino, all_entries.len() as i64, FileType::Directory, child_short_name.to_string()));
+                    }
                 }
             }
 
