@@ -90,6 +90,39 @@ pub fn get_tags_for_file(conn: &Connection, file_path: &str) -> Result<Vec<(i64,
     Ok(tags)
 }
 
+/// Get just the tag names for a file
+pub fn get_file_tags(conn: &Connection, file_path: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.name
+         FROM tags t
+         JOIN file_tags ft ON t.id = ft.tag_id
+         WHERE ft.file_path = ?1
+         ORDER BY t.name"
+    )?;
+    let tags = stmt
+        .query_map([file_path], |row| row.get(0))?
+        .collect::<Result<Vec<_>>>()?;
+    Ok(tags)
+}
+
+/// Remove a tag from a file
+pub fn untag_file(conn: &Connection, file_path: &str, tag_name: &str) -> Result<()> {
+    let tag_id: Option<i64> = conn.query_row(
+        "SELECT id FROM tags WHERE name = ?1",
+        [tag_name],
+        |row| row.get(0),
+    ).ok();
+    
+    if let Some(tag_id) = tag_id {
+        conn.execute(
+            "DELETE FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
+            [file_path, &tag_id.to_string()],
+        )?;
+    }
+    
+    Ok(())
+}
+
 /// Get all file-tag associations
 pub fn get_all_file_tags(conn: &Connection) -> Result<Vec<(String, i64, String, String)>> {
     let mut stmt = conn.prepare(
