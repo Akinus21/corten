@@ -2,7 +2,7 @@
 
 use crate::db;
 use fuse::{
-    FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry, ReplyWrite,
+    FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry, ReplyWrite,
 };
 use libc::{ENOENT, ENOSYS};
 use std::collections::HashMap;
@@ -786,6 +786,68 @@ impl Filesystem for CortenFs {
                 }
             }
             return;
+        }
+        
+        reply.error(ENOENT);
+    }
+
+    fn unlink(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, reply: fuse::ReplyEmpty) {
+        eprintln!("FUSE unlink: parent={}, name={}", parent, name.to_string_lossy());
+        
+        if parent > 10 {
+            let tag_id = (parent - 10) as i64;
+            let tag_name = match db::get_all_tags(&self.db) {
+                Ok(tags) => tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()),
+                Err(_) => None,
+            };
+            
+            if let Some(tag_name) = tag_name {
+                let name_str = name.to_string_lossy();
+                let docs_dir = dirs::home_dir().unwrap_or_default().join("Documents");
+                let file_path = docs_dir.join(name_str.as_ref());
+                
+                if let Ok(_) = db::untag_file(&self.db, &file_path.to_string_lossy(), &tag_name) {
+                    eprintln!("FUSE unlink: removed tag '{}' from file {:?}", tag_name, file_path);
+                }
+                
+                if let Ok(file_tags) = db::get_file_tags(&self.db, &file_path.to_string_lossy()) {
+                    if file_tags.is_empty() {
+                        if std::fs::remove_file(&file_path).is_ok() {
+                            eprintln!("FUSE unlink: deleted actual file {:?}", file_path);
+                        }
+                    }
+                }
+                
+                self.inode_to_path.retain(|_, v| v != &file_path.to_string_lossy().to_string());
+                
+                reply.ok();
+                return;
+            }
+        }
+        
+        reply.error(ENOENT);
+    }
+
+    fn rmdir(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, reply: fuse::ReplyEmpty) {
+        eprintln!("FUSE rmdir: parent={}, name={}", parent, name.to_string_lossy());
+        
+        if parent > 10 {
+            let tag_id = (parent - 10) as i64;
+            let tag_name = match db::get_all_tags(&self.db) {
+                Ok(tags) => tags.iter().find(|(id, _, _)| *id == tag_id).map(|(_, n, _)| n.clone()),
+                Err(_) => None,
+            };
+            
+            if let Some(parent_tag_name) = tag_name {
+                let name_str = name.to_string_lossy();
+                let full_tag_path = format!("{}/{}", parent_tag_name, name_str.as_ref());
+                
+                if let Ok(_) = db::delete_tag(&self.db, &full_tag_path) {
+                    eprintln!("FUSE rmdir: deleted tag '{}'", full_tag_path);
+                    reply.ok();
+                    return;
+                }
+            }
         }
         
         reply.error(ENOENT);
