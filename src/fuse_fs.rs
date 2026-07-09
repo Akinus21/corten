@@ -511,7 +511,8 @@ impl Filesystem for CortenFs {
             let mut all_entries: Vec<(u64, i64, FileType, &str)> = entries;
             for (id, tag_name, _) in &tags {
                 // Only show top-level tags at root (no '/' in name)
-                if !tag_name.contains('/') {
+                // Filter out .Trash directories (system trash)
+                if !tag_name.contains('/') && !tag_name.starts_with(".Trash") {
                     all_entries.push((*id as u64 + 10, all_entries.len() as i64, FileType::Directory, tag_name.as_str()));
                 }
             }
@@ -893,6 +894,32 @@ impl Filesystem for CortenFs {
         eprintln!("FUSE mkdir: parent={}, name={}, mode={:#o}", parent, name.to_string_lossy(), mode);
 
         let name_str = name.to_string_lossy().to_string();
+
+        // Handle .Trash-1000 silently - it's the system trash, not a real tag
+        if name_str.starts_with(".Trash") {
+            eprintln!("FUSE mkdir: suppressing .Trash directory");
+            let ts = system_time_now();
+            let attr = FileAttr {
+                ino: 0,
+                size: 0,
+                blocks: 0,
+                blksize: 512,
+                atime: ts,
+                mtime: ts,
+                ctime: ts,
+                crtime: ts,
+                kind: FileType::Directory,
+                perm: 0o700,
+                nlink: 1,
+                uid: 0,
+                gid: 0,
+                rdev: 0,
+                flags: 0,
+            };
+            reply.entry(&Duration::from_secs(1), &attr, 0);
+            return;
+        }
+
         let full_path: String;
 
         if parent == 1 {
@@ -1295,5 +1322,52 @@ mod tests {
         assert!(parse_fuse_config_content(&content).is_err());
         
         std::fs::remove_file(&temp_path).ok();
+    }
+
+    fn rename(&mut self, _req: &fuse::Request, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, _flags: u32, reply: fuse::ReplyEmpty) {
+        let name_str = name.to_string_lossy();
+        let newname_str = newname.to_string_lossy();
+
+        eprintln!("FUSE rename: parent={}, name='{}' -> newparent={}, newname='{}'", parent, name_str, newparent, newname_str);
+
+        // Handle "move to trash" - when file manager deletes, it renames to .Trash-1000/filename
+        if newname_str.starts_with(".Trash") {
+            eprintln!("FUSE rename: detecting move to trash for '{}'", name_str);
+
+            // Find which tag directory we're in (parent)
+            if parent > 10 {
+                let tag_id = (parent - 10) as i64;
+                if let Ok(tags) = db::get_all_tags(&self.db) {
+                    if let Some((_, tag_name, _)) = tags.iter().find(|(id, _, _)| *id == tag_id) {
+                        // Construct the file path
+                        let docs_dir = dirs::home_dir().unwrap_or_default().join("Documents");
+                        let file_path = docs_dir.join(name_str.as_ref());
+
+                        // Remove the tag from the file
+                        if let Ok(_) = db::untag_file(&self.db, &file_path.to_string_lossy(), tag_name) {
+                            eprintln!("FUSE rename: untagged '{}' from file {:?}", tag_name, file_path);
+                        }
+
+                        // Check if file has no more tags
+                        if let Ok(file_tags) = db::get_file_tags(&self.db, &file_path.to_string_lossy()) {
+                            if file_tags.is_empty() {
+                                // File has no more tags - delete the actual file
+                                if std::fs::remove_file(&file_path).is_ok() {
+                                    eprintln!("FUSE rename: deleted actual file {:?}", file_path);
+                                }
+                            }
+                        }
+
+                        // Remove from inode mapping
+                        self.inode_to_path.retain(|_, v| v != &file_path.to_string_lossy().to_string());
+
+                        reply.ok();
+                        return;
+                    }
+                }
+            }
+        }
+
+        reply.error(ENOENT);
     }
 }
