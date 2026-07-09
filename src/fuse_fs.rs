@@ -392,7 +392,36 @@ impl Filesystem for CortenFs {
         }
 
         // File inodes are >= 10000 (Tag 0: 10002+, Tag 1: 11002+, etc.)
+        // First check if we have the path directly mapped (for newly created files via mknod)
         if ino >= 10000 {
+            // Check inode_to_path first for exact match (covers newly created files)
+            if let Some(path) = self.inode_to_path.get(&ino) {
+                eprintln!("DEBUG getattr: file inode {} found in inode_to_path: {}", ino, path);
+                let metadata = std::fs::metadata(path).ok();
+                let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+                let mtime = metadata.and_then(|m| m.modified().ok()).unwrap_or(ts);
+
+                let attr = FileAttr {
+                    ino,
+                    size,
+                    blocks: (size / 512 + 1).max(1),
+                    blksize: 512,
+                    atime: ts,
+                    mtime,
+                    ctime: ts,
+                    crtime: ts,
+                    kind: FileType::RegularFile,
+                    perm: 0o644,
+                    nlink: 1,
+                    uid: 0,
+                    gid: 0,
+                    rdev: 0,
+                    flags: 0,
+                };
+                reply.attr(&ttl, &attr);
+                return;
+            }
+
             eprintln!("DEBUG getattr: ENTERING file inode handler for ino={}", ino);
             // Calculate tag_id and file_index from inode
             // Formula: 10000 + (tag_id * 1000) + file_index
@@ -698,9 +727,16 @@ impl Filesystem for CortenFs {
                 // Continue anyway - file is created, just not tagged
             }
 
-            // Calculate inode
+            // Calculate inode - use base + 2 + current file count for this tag to stay consistent
             let base_file_ino: u64 = 10000 + ((parent - 10) as u64 * 1000);
-            let file_ino = base_file_ino + 100; // Just use a high number for new files
+
+            // Count existing files in this tag to get proper index
+            let file_count = if let Ok(all_file_tags) = db::get_all_file_tags(&self.db) {
+                all_file_tags.iter().filter(|(_, _, ft_tag, _)| *ft_tag == tag_name).count() as u64
+            } else {
+                0
+            };
+            let file_ino = base_file_ino + 2 + file_count; // Start at 2 for . and ..
 
             // Insert into mapping
             self.inode_to_path.insert(file_ino, file_path.to_string_lossy().to_string());
