@@ -230,9 +230,8 @@ impl QueryExpr {
                         "SELECT DISTINCT ft.file_path FROM file_tags ft
                          JOIN tags t ON ft.tag_id = t.id
                          WHERE t.name = '{}'
-                            OR t.name LIKE '%/{}'
-                            OR t.name LIKE '%/{}%'",
-                        safe_name, safe_name, safe_name
+                            OR t.name LIKE '%/{}'",
+                        safe_name, safe_name
                     ))
                 } else {
                     // Tag doesn't exist exactly - check if any tag contains this as a component
