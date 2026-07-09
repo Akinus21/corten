@@ -1115,7 +1115,8 @@ impl Filesystem for CortenFs {
                 }
 
                 // Update inode mapping
-                if let Some(ino) = self.inode_to_path.iter().find(|(_, v)| *v == old_file_path.to_string_lossy()).map(|(k, _)| *k) {
+                let old_path_str = old_file_path.to_string_lossy();
+                if let Some(ino) = self.inode_to_path.iter().find(|(_, v)| *v == old_path_str).map(|(k, _)| *k) {
                     self.inode_to_path.insert(ino, new_file_path.to_string_lossy().to_string());
                 }
 
