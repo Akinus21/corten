@@ -41,6 +41,8 @@ toml = "0.8"
 version = "0.13"
 optional = true
 
+async-trait = "0.1"
+
 [profile.release]
 opt-level = "z"
 lto = true

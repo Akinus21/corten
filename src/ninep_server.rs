@@ -2,12 +2,10 @@
 
 use crate::db;
 use async_trait::async_trait;
-use rs9p::error;
 use rs9p::fcall::{FCall, QId, QIdType};
 use rs9p::srv::{Filesystem, FId};
+use rs9p::error::{Error, Result};
 use std::path::PathBuf;
-use std::sync::Arc;
-use tokio::sync::RwLock;
 
 const ROOT_QID: QId = QId {
     typ: QIdType::DIR,
@@ -17,22 +15,17 @@ const ROOT_QID: QId = QId {
 
 const NINEP_PORT: u16 = 564;
 
-#[derive(Clone)]
-pub struct NinepServer {
-    db: Arc<RwLock<rusqlite::Connection>>,
+#[derive(Clone, Default)]
+pub struct NinepFid {
+    pub path: PathBuf,
 }
 
-#[derive(Default)]
-pub struct NinepFid {
-    pub path: RwLock<PathBuf>,
-}
+#[derive(Clone)]
+pub struct NinepServer;
 
 impl NinepServer {
     pub fn new() -> Self {
-        let conn = db::init_db().expect("Failed to open database");
-        Self {
-            db: Arc::new(RwLock::new(conn)),
-        }
+        Self
     }
 
     fn get_tag_qid(tag_id: i64) -> QId {
@@ -43,73 +36,58 @@ impl NinepServer {
         }
     }
 
-    async fn list_tag_entries(&self, tag_name: &str) -> Vec<(String, QId, bool)> {
+    fn list_root_entries(&self) -> Vec<(String, QId, bool)> {
         let mut entries = Vec::new();
-
-        entries.push((
-            ".".to_string(),
-            ROOT_QID,
-            true,
-        ));
-        entries.push((
-            "..".to_string(),
-            ROOT_QID,
-            true,
-        ));
-
-        let db = self.db.read().await;
-        if let Ok(file_tags) = db::get_all_file_tags(&db) {
-            for (path, _, ft_tag_name) in file_tags {
-                if ft_tag_name == tag_name {
-                    let file_name = std::path::Path::new(&path)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| path.clone());
-                    entries.push((file_name, QId {
-                        typ: QIdType::FILE,
-                        version: 1,
-                        path: 0,
-                    }, false));
-                }
-            }
-        }
-
-        if let Ok(all_tags) = db::get_all_tags(&db) {
-            let prefix = format!("{}/", tag_name);
-            for (child_id, child_name, _) in all_tags {
-                if child_name.starts_with(&prefix) {
-                    let child_short_name = &child_name[prefix.len()..];
-                    entries.push((
-                        child_short_name.to_string(),
-                        Self::get_tag_qid(child_id),
-                        true,
-                    ));
-                }
-            }
-        }
-
-        entries
-    }
-
-    async fn list_root_entries(&self) -> Vec<(String, QId, bool)> {
-        let mut entries = Vec::new();
-
         entries.push((".".to_string(), ROOT_QID, true));
         entries.push(("..".to_string(), ROOT_QID, true));
 
-        let db = self.db.read().await;
-        if let Ok(tags) = db::get_all_tags(&db) {
-            for (id, tag_name, _) in tags {
-                if !tag_name.contains('/') && !tag_name.contains(".Trash") {
-                    entries.push((
-                        tag_name.clone(),
-                        Self::get_tag_qid(id),
-                        true,
-                    ));
+        if let Ok(conn) = db::init_db() {
+            if let Ok(tags) = db::get_all_tags(&conn) {
+                for (id, tag_name, _) in tags {
+                    if !tag_name.contains('/') && !tag_name.contains(".Trash") {
+                        entries.push((tag_name.clone(), Self::get_tag_qid(id), true));
+                    }
                 }
             }
         }
+        entries
+    }
 
+    fn list_tag_entries(&self, tag_name: &str) -> Vec<(String, QId, bool)> {
+        let mut entries = Vec::new();
+        entries.push((".".to_string(), ROOT_QID, true));
+        entries.push(("..".to_string(), ROOT_QID, true));
+
+        if let Ok(conn) = db::init_db() {
+            if let Ok(file_tags) = db::get_all_file_tags(&conn) {
+                for (path, _, ft_tag_name) in file_tags {
+                    if ft_tag_name == tag_name {
+                        let file_name = std::path::Path::new(&path)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| path.clone());
+                        entries.push((file_name, QId {
+                            typ: QIdType::FILE,
+                            version: 1,
+                            path: 0,
+                        }, false));
+                    }
+                }
+            }
+            if let Ok(tags) = db::get_all_tags(&conn) {
+                let prefix = format!("{}/", tag_name);
+                for (child_id, child_name, _) in tags {
+                    if child_name.starts_with(&prefix) {
+                        let child_short_name = &child_name[prefix.len()..];
+                        entries.push((
+                            child_short_name.to_string(),
+                            Self::get_tag_qid(child_id),
+                            true,
+                        ));
+                    }
+                }
+            }
+        }
         entries
     }
 }
@@ -118,7 +96,7 @@ impl NinepServer {
 impl Filesystem for NinepServer {
     type FId = NinepFid;
 
-    async fn rversion(&self, msize: u32, _version: &str) -> error::Result<FCall> {
+    async fn rversion(&self, msize: u32, _version: &str) -> Result<FCall> {
         Ok(FCall::RVersion {
             msize,
             version: "9P2000.L".to_string(),
@@ -131,8 +109,8 @@ impl Filesystem for NinepServer {
         _uname: &str,
         _aname: &str,
         _n_uname: u32,
-    ) -> error::Result<FCall> {
-        Err(error::Error::NotSupported)
+    ) -> Result<FCall> {
+        Err(Error::EOPNOTSUPP)
     }
 
     async fn rattach(
@@ -142,8 +120,9 @@ impl Filesystem for NinepServer {
         _uname: &str,
         _aname: &str,
         _n_uname: u32,
-    ) -> error::Result<FCall> {
-        *fid.aux.path.write().await = PathBuf::from("/");
+    ) -> Result<FCall> {
+        let mut path = fid.aux.path.write().await;
+        *path = PathBuf::from("/");
         Ok(FCall::RAttach { qid: ROOT_QID })
     }
 
@@ -152,8 +131,8 @@ impl Filesystem for NinepServer {
         fid: &FId<Self::FId>,
         newfid: &FId<Self::FId>,
         wnames: &[String],
-    ) -> error::Result<FCall> {
-        let mut path = fid.aux.path.read().await.clone();
+    ) -> Result<FCall> {
+        let mut path = { fid.aux.path.read().await.clone() };
 
         for name in wnames {
             match name.as_str() {
@@ -170,20 +149,19 @@ impl Filesystem for NinepServer {
         }
 
         *newfid.aux.path.write().await = path;
-
         Ok(FCall::RWalk { wqids: vec![ROOT_QID] })
     }
 
-    async fn rclunk(&self, fid: &FId<Self::FId>) -> error::Result<FCall> {
+    async fn rclunk(&self, fid: &FId<Self::FId>) -> Result<FCall> {
         *fid.aux.path.write().await = PathBuf::new();
         Ok(FCall::RClunk)
     }
 
-    async fn rremove(&self, _fid: &FId<Self::FId>) -> error::Result<FCall> {
-        Err(error::Error::NotSupported)
+    async fn rremove(&self, _fid: &FId<Self::FId>) -> Result<FCall> {
+        Err(Error::EOPNOTSUPP)
     }
 
-    async fn rgetattr(&self, fid: &FId<Self::FId>, _req_mask: rs9p::fcall::GetAttrMask) -> error::Result<FCall> {
+    async fn rgetattr(&self, fid: &FId<Self::FId>, _req_mask: rs9p::fcall::GetAttrMask) -> Result<FCall> {
         let path = fid.aux.path.read().await.clone();
         let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
 
@@ -198,24 +176,30 @@ impl Filesystem for NinepServer {
         };
 
         Ok(FCall::RGetAttr {
-            result: rs9p::fcall::GetAttrResult {
-                qid,
-                mode: if is_dir { 0o755 | 0o40000 } else { 0o644 | 0o100000 },
-                uid: 0,
-                gid: 0,
-                nlink: 1,
-                length: 0,
-                atime: 0,
-                mtime: 0,
-                ctime: 0,
-                btime: 0,
-                gen: 0,
-                data_version: 0,
-            },
+            valid: 0,
+            qid,
+            st_mode: if is_dir { 0o755 | 0o40000 } else { 0o644 | 0o100000 },
+            st_uid: 0,
+            st_gid: 0,
+            st_nlink: 1,
+            st_rdev: 0,
+            st_size: 0,
+            st_blksize: 512,
+            st_blocks: 0,
+            st_atime_sec: 0,
+            st_atime_nsec: 0,
+            st_mtime_sec: 0,
+            st_mtime_nsec: 0,
+            st_ctime_sec: 0,
+            st_ctime_nsec: 0,
+            st_btime_sec: 0,
+            st_btime_nsec: 0,
+            st_gen: 0,
+            st_version: 0,
         })
     }
 
-    async fn rlopen(&self, fid: &FId<Self::FId>, _flags: u32) -> error::Result<FCall> {
+    async fn rlopen(&self, fid: &FId<Self::FId>, _flags: u32) -> Result<FCall> {
         Ok(FCall::RlOpen {
             qid: ROOT_QID,
             iounit: 65536,
@@ -229,59 +213,60 @@ impl Filesystem for NinepServer {
         _flags: u32,
         _mode: u32,
         _gid: u32,
-    ) -> error::Result<FCall> {
-        Err(error::Error::NotSupported)
+    ) -> Result<FCall> {
+        Err(Error::EOPNOTSUPP)
     }
 
-    async fn rread(&self, fid: &FId<Self::FId>, offset: u64, count: u32) -> error::Result<FCall> {
+    async fn rread(&self, fid: &FId<Self::FId>, offset: u64, count: u32) -> Result<FCall> {
         let path = fid.aux.path.read().await.clone();
 
         if path == PathBuf::from("/") {
-            return Ok(FCall::RRead { data: vec![] });
+            return Ok(FCall::RRead { data: rs9p::Data::default() });
         }
 
-        let db = self.db.read().await;
-        if let Ok(file_tags) = db::get_all_file_tags(&db) {
-            let file_name = path.file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            for (file_path, _, _) in file_tags {
-                let fpath = std::path::Path::new(&file_path);
-                if fpath.file_name().map(|n| n.to_string_lossy().to_string()) == Some(file_name.clone()) {
-                    match std::fs::read(&file_path) {
-                        Ok(content) => {
-                            let start = offset as usize;
-                            let end = (offset as usize + count as usize).min(content.len());
-                            if start >= content.len() {
-                                return Ok(FCall::RRead { data: vec![] });
+        if let Ok(conn) = db::init_db() {
+            if let Ok(file_tags) = db::get_all_file_tags(&conn) {
+                let file_name = path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                for (file_path, _, _) in file_tags {
+                    let fpath = std::path::Path::new(&file_path);
+                    if fpath.file_name().map(|n| n.to_string_lossy().to_string()) == Some(file_name.clone()) {
+                        match std::fs::read(&file_path) {
+                            Ok(content) => {
+                                let start = offset as usize;
+                                let end = (offset as usize + count as usize).min(content.len());
+                                if start >= content.len() {
+                                    return Ok(FCall::RRead { data: rs9p::Data::default() });
+                                }
+                                return Ok(FCall::RRead {
+                                    data: rs9p::Data(content[start..end].to_vec()),
+                                });
                             }
-                            return Ok(FCall::RRead {
-                                data: content[start..end].to_vec(),
-                            });
+                            Err(_) => return Ok(FCall::RRead { data: rs9p::Data::default() }),
                         }
-                        Err(_) => return Ok(FCall::RRead { data: vec![] }),
                     }
                 }
             }
         }
 
-        Ok(FCall::RRead { data: vec![] })
+        Ok(FCall::RRead { data: rs9p::Data::default() })
     }
 
-    async fn rwrite(&self, fid: &FId<Self::FId>, _offset: u64, _data: &[u8]) -> error::Result<FCall> {
-        Err(error::Error::NotSupported)
+    async fn rwrite(&self, fid: &FId<Self::FId>, _offset: u64, _data: &[u8]) -> Result<FCall> {
+        Err(Error::EOPNOTSUPP)
     }
 
-    async fn rreaddir(&self, fid: &FId<Self::FId>, offset: u64, count: u32) -> error::Result<FCall> {
+    async fn rreaddir(&self, fid: &FId<Self::FId>, offset: u64, count: u32) -> Result<FCall> {
         let path = fid.aux.path.read().await.clone();
 
         let entries = if path == PathBuf::from("/") {
-            self.list_root_entries().await
+            self.list_root_entries()
         } else {
             let tag_name = path.file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            self.list_tag_entries(&tag_name).await
+            self.list_tag_entries(&tag_name)
         };
 
         let mut data = Vec::new();
@@ -313,10 +298,8 @@ impl Filesystem for NinepServer {
                 name: name.clone(),
             };
 
-            let encoded = rs9p::serialize::serialize_stat(&stat);
+            let encoded = rs9p::serialize::serialize_dotl_stat(&stat);
             if let Ok(encoded) = encoded {
-                let len = (encoded.len() as u16).to_le_bytes();
-                data.extend_from_slice(&len);
                 data.extend_from_slice(&encoded);
             }
 
@@ -324,8 +307,7 @@ impl Filesystem for NinepServer {
         }
 
         Ok(FCall::RReadDir {
-            data,
-            count: data.len() as u32,
+            data: rs9p::DirEntryData { data },
         })
     }
 
@@ -335,8 +317,8 @@ impl Filesystem for NinepServer {
         _name: &str,
         _perm: u32,
         _gid: u32,
-    ) -> error::Result<FCall> {
-        Err(error::Error::NotSupported)
+    ) -> Result<FCall> {
+        Err(Error::EOPNOTSUPP)
     }
 
     async fn rrename(
@@ -344,8 +326,8 @@ impl Filesystem for NinepServer {
         _fid: &FId<Self::FId>,
         _newparent: &FId<Self::FId>,
         _name: &str,
-    ) -> error::Result<FCall> {
-        Err(error::Error::NotSupported)
+    ) -> Result<FCall> {
+        Err(Error::EOPNOTSUPP)
     }
 
     async fn rrenameat(
@@ -354,8 +336,8 @@ impl Filesystem for NinepServer {
         _oldname: &str,
         _newparent: &FId<Self::FId>,
         _newname: &str,
-    ) -> error::Result<FCall> {
-        Err(error::Error::NotSupported)
+    ) -> Result<FCall> {
+        Err(Error::EOPNOTSUPP)
     }
 
     async fn runlinkat(
@@ -363,8 +345,8 @@ impl Filesystem for NinepServer {
         _dir: &FId<Self::FId>,
         _name: &str,
         _flags: u32,
-    ) -> error::Result<FCall> {
-        Err(error::Error::NotSupported)
+    ) -> Result<FCall> {
+        Err(Error::EOPNOTSUPP)
     }
 }
 
