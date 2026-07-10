@@ -162,9 +162,9 @@ impl Default for CortenFs {
 impl Filesystem for CortenFs {
     fn init(&mut self, _req: &fuse::Request, config: &mut fuse::KernelConfig) -> Result<(), i32> {
         eprintln!("FUSE init called");
-        // Set larger buffer sizes to avoid size=0 probes
-        let _ = config.set_max_write(1024 * 1024);  // 1MB max write
-        let _ = config.set_max_readahead(1024 * 1024);  // 1MB readahead
+        let _ = config.set_max_write(1024 * 1024);
+        let _ = config.set_max_readahead(1024 * 1024);
+        let _ = config.set_max_pages(256);
         Ok(())
     }
 
