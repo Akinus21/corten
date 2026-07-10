@@ -1,6 +1,9 @@
 use crate::db::{self, get_db_path};
 use std::path::Path;
 
+#[cfg(feature = "ninep")]
+use crate::ninep_server;
+
 pub const NINEP_PORT: u16 = 564;
 
 fn get_pid_file() -> std::path::PathBuf {
@@ -79,6 +82,7 @@ pub fn start_ninep_server_bg() {
     }
 }
 
+#[cfg(feature = "ninep")]
 pub fn ninep_server_main() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     std::panic::set_hook(Box::new(|_| {
@@ -92,6 +96,12 @@ pub fn ninep_server_main() {
             eprintln!("9P server error: {}", e);
         });
     });
+}
+
+#[cfg(not(feature = "ninep"))]
+pub fn ninep_server_main() {
+    eprintln!("9P support not enabled. Rebuild with --features ninep.");
+    std::process::exit(1);
 }
 
 fn at_exit() -> std::result::Result<(), std::boxed::Box<dyn std::error::Error>> {
