@@ -1,6 +1,42 @@
 use rusqlite::{Connection, Result};
 use serde::Deserialize;
 use std::path::PathBuf;
+use std::ffi::CStr;
+
+pub fn get_real_home_dir() -> PathBuf {
+    if let Ok(sudo_user) = std::env::var("SUDO_USER") {
+        #[cfg(unix)]
+        {
+            let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+            let mut result: *mut libc::passwd = std::ptr::null_mut();
+            let mut buf: Vec<u8> = vec![0; 8192];
+            
+            let mut user_with_nul = sudo_user.as_bytes().to_vec();
+            user_with_nul.push(0);
+            
+            let ret = unsafe {
+                libc::getpwnam_r(
+                    user_with_nul.as_ptr() as *const libc::c_char,
+                    &mut pwd,
+                    buf.as_mut_ptr() as *mut libc::c_char,
+                    buf.len(),
+                    &mut result,
+                )
+            };
+            
+            if ret == 0 && !result.is_null() {
+                let dir = unsafe { (*result).pw_dir };
+                if !dir.is_null() {
+                    return PathBuf::from(unsafe { CStr::from_ptr(dir).to_string_lossy().into_owned() });
+                }
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home);
+    }
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+}
 
 /// Configuration for Ollama AI integration.
 #[derive(Debug, Clone, Deserialize)]
@@ -63,7 +99,7 @@ pub fn load_mount_config() -> MountConfig {
 }
 
 fn get_config_path() -> PathBuf {
-    let mut path = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let mut path = get_real_home_dir();
     path.push(".config");
     path.push("corten");
     path.push("config.toml");

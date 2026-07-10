@@ -24,7 +24,10 @@ pub use tags::{
 
 /// Get the database file path
 pub fn get_db_path() -> PathBuf {
-    let mut path = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    let home = crate::ai::config::get_real_home_dir();
+    let mut path = home;
+    path.push(".local");
+    path.push("share");
     path.push("corten");
     std::fs::create_dir_all(&path).ok();
     path.push("corten.db");
