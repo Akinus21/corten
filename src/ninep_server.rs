@@ -1,7 +1,6 @@
 #![cfg(feature = "ninep")]
 
 use crate::db;
-use async_trait::async_trait;
 use rs9p::fcall::{FCall, QId, QIdType, Stat, Data, DirEntry, DirEntryData, GetAttrMask};
 use rs9p::srv::{Filesystem, FId};
 use rs9p::{Result, errno::ENOENT, Error};
@@ -121,18 +120,17 @@ impl NinepServer {
     }
 }
 
-#[async_trait]
 impl Filesystem for NinepServer {
     type FId = NinepFid;
 
-    async fn rversion(&self, msize: u32, _version: &str) -> Result<FCall> {
+    fn rversion(&self, msize: u32, _version: &str) -> Result<FCall> {
         Ok(FCall::RVersion {
             msize,
             version: "9P2000.L".to_string(),
         })
     }
 
-    async fn rauth(
+    fn rauth(
         &self,
         _fid: &FId<Self::FId>,
         _uname: &str,
@@ -142,7 +140,7 @@ impl Filesystem for NinepServer {
         Err(Error::No(ENOENT))
     }
 
-    async fn rattach(
+    fn rattach(
         &self,
         fid: &FId<Self::FId>,
         _afid: Option<&FId<Self::FId>>,
@@ -154,7 +152,7 @@ impl Filesystem for NinepServer {
         Ok(FCall::RAttach { qid: ROOT_QID })
     }
 
-    async fn rwalk(
+    fn rwalk(
         &self,
         fid: &FId<Self::FId>,
         newfid: &FId<Self::FId>,
@@ -180,16 +178,16 @@ impl Filesystem for NinepServer {
         Ok(FCall::RWalk { wqids: vec![ROOT_QID] })
     }
 
-    async fn rclunk(&self, fid: &FId<Self::FId>) -> Result<FCall> {
+    fn rclunk(&self, fid: &FId<Self::FId>) -> Result<FCall> {
         *fid.aux.lock().unwrap() = PathBuf::new();
         Ok(FCall::RClunk)
     }
 
-    async fn rremove(&self, _fid: &FId<Self::FId>) -> Result<FCall> {
+    fn rremove(&self, _fid: &FId<Self::FId>) -> Result<FCall> {
         Err(Error::No(ENOENT))
     }
 
-    async fn rgetattr(&self, fid: &FId<Self::FId>, _req_mask: GetAttrMask) -> Result<FCall> {
+    fn rgetattr(&self, fid: &FId<Self::FId>, _req_mask: GetAttrMask) -> Result<FCall> {
         let path = fid.aux.lock().unwrap().clone();
         let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
 
@@ -224,14 +222,14 @@ impl Filesystem for NinepServer {
         })
     }
 
-    async fn rlopen(&self, _fid: &FId<Self::FId>, _flags: u32) -> Result<FCall> {
+    fn rlopen(&self, _fid: &FId<Self::FId>, _flags: u32) -> Result<FCall> {
         Ok(FCall::RlOpen {
             qid: ROOT_QID,
             iounit: 65536,
         })
     }
 
-    async fn rlcreate(
+    fn rlcreate(
         &self,
         _fid: &FId<Self::FId>,
         _name: &str,
@@ -242,7 +240,7 @@ impl Filesystem for NinepServer {
         Err(Error::No(ENOENT))
     }
 
-    async fn rread(&self, fid: &FId<Self::FId>, offset: u64, count: u32) -> Result<FCall> {
+    fn rread(&self, fid: &FId<Self::FId>, offset: u64, count: u32) -> Result<FCall> {
         let path = fid.aux.lock().unwrap().clone();
 
         if path == PathBuf::from("/") {
@@ -278,11 +276,11 @@ impl Filesystem for NinepServer {
         Ok(FCall::RRead { data: Data(vec![]) })
     }
 
-    async fn rwrite(&self, _fid: &FId<Self::FId>, _offset: u64, _data: &[u8]) -> Result<FCall> {
+    fn rwrite(&self, _fid: &FId<Self::FId>, _offset: u64, _data: &[u8]) -> Result<FCall> {
         Err(Error::No(ENOENT))
     }
 
-    async fn rreaddir(&self, fid: &FId<Self::FId>, offset: u64, _count: u32) -> Result<FCall> {
+    fn rreaddir(&self, fid: &FId<Self::FId>, offset: u64, _count: u32) -> Result<FCall> {
         let path = fid.aux.lock().unwrap().clone();
 
         let entries = if path == PathBuf::from("/") {
@@ -304,7 +302,7 @@ impl Filesystem for NinepServer {
         })
     }
 
-    async fn rmkdir(
+    fn rmkdir(
         &self,
         _parent: &FId<Self::FId>,
         _name: &str,
