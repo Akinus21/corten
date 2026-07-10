@@ -439,8 +439,6 @@ pub async fn start_server(port: u16) -> std::result::Result<(), String> {
     let server = NinepServer::new();
     let listen_addr = format!("tcp!0.0.0.0!{}", port);
 
-    eprintln!("Starting 9P server on port {}...", port);
-
     rs9p::srv::srv_async(server, &listen_addr)
         .await
         .map_err(|e| format!("9P server error: {}", e))

@@ -65,6 +65,7 @@ pub fn cmd_init() {
     }
 
     if !is_server_running() {
+        println!("Starting 9P server on port {}...", NINEP_PORT);
         start_ninep_server_bg();
     } else {
         println!("9P server already running.");
@@ -73,6 +74,7 @@ pub fn cmd_init() {
 
 fn setup_corten_group() -> std::io::Result<()> {
     let sudo_user = std::env::var("SUDO_USER").map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "SUDO_USER not set"))?;
+    let exe = std::env::current_exe()?;
     
     std::process::Command::new("groupadd")
         .arg("-f")
@@ -85,8 +87,14 @@ fn setup_corten_group() -> std::io::Result<()> {
         .arg("corten")
         .output()?;
     
-    let sudoers_content = format!("%corten ALL=(ALL) NOPASSWD: {}\n", std::env::current_exe().unwrap().to_string_lossy());
+    std::fs::create_dir_all("/etc/sudoers.d")?;
+    
+    let sudoers_content = format!("%corten ALL=(ALL) NOPASSWD: {}\n", exe.to_string_lossy());
     std::fs::write("/etc/sudoers.d/corten", &sudoers_content)?;
+    std::process::Command::new("chmod")
+        .arg("0440")
+        .arg("/etc/sudoers.d/corten")
+        .output()?;
     
     println!("Added {} to corten group. Log out and back in for group changes to take effect.", sudo_user);
     Ok(())
@@ -94,9 +102,20 @@ fn setup_corten_group() -> std::io::Result<()> {
 
 pub fn start_ninep_server_bg() {
     cleanup_pid_file();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .arg("ninep-server")
-        .spawn();
+    
+    let exe = std::env::current_exe().unwrap();
+    let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
+        std::process::Command::new("sudo")
+            .arg("-u")
+            .arg(&sudo_user)
+            .arg(&exe)
+            .arg("ninep-server")
+            .spawn()
+    } else {
+        std::process::Command::new(&exe)
+            .arg("ninep-server")
+            .spawn()
+    };
 
     match child {
         Ok(c) => {
