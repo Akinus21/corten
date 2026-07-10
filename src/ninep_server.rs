@@ -148,7 +148,8 @@ impl Filesystem for NinepServer {
         _uname: &'b str,
         _aname: &'b str,
         _n_uname: u32,
-    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
         Box::pin(async move { Err(Error::No(ENOENT)) })
     }
 
@@ -159,9 +160,11 @@ impl Filesystem for NinepServer {
         _uname: &'b str,
         _aname: &'b str,
         _n_uname: u32,
-    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
+        let path = PathBuf::from("/");
         Box::pin(async move {
-            *fid.aux.lock().unwrap() = PathBuf::from("/");
+            *fid.aux.lock().unwrap() = path;
             Ok(FCall::RAttach { qid: ROOT_QID })
         })
     }
@@ -171,10 +174,13 @@ impl Filesystem for NinepServer {
         fid: &'b FId<Self::FId>,
         newfid: &'b FId<Self::FId>,
         wnames: &'b [String],
-    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
+        let path = fid.aux.lock().unwrap().clone();
+        let wnames = wnames.to_vec();
         Box::pin(async move {
-            let mut path = fid.aux.lock().unwrap().clone();
-            for name in wnames {
+            let mut path = path;
+            for name in &wnames {
                 match name.as_str() {
                     "." => continue,
                     ".." => {
@@ -192,18 +198,21 @@ impl Filesystem for NinepServer {
         })
     }
 
-    fn rclunk<'a, 'b>(&'a self, fid: &'b FId<Self::FId>) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    fn rclunk<'a, 'b>(&'a self, fid: &'b FId<Self::FId>) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
         Box::pin(async move {
             *fid.aux.lock().unwrap() = PathBuf::new();
             Ok(FCall::RClunk)
         })
     }
 
-    fn rremove<'a, 'b>(&'a self, _fid: &'b FId<Self::FId>) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    fn rremove<'a, 'b>(&'a self, _fid: &'b FId<Self::FId>) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
         Box::pin(async move { Err(Error::No(ENOENT)) })
     }
 
-    fn rgetattr<'a, 'b>(&'a self, fid: &'b FId<Self::FId>, _req_mask: GetAttrMask) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    fn rgetattr<'a, 'b>(&'a self, fid: &'b FId<Self::FId>, _req_mask: GetAttrMask) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
             let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
@@ -240,7 +249,8 @@ impl Filesystem for NinepServer {
         Box::pin(async move { Err(Error::No(ENOENT)) })
     }
 
-    fn rread<'a, 'b>(&'a self, fid: &'b FId<Self::FId>, offset: u64, count: u32) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    fn rread<'a, 'b>(&'a self, fid: &'b FId<Self::FId>, offset: u64, count: u32) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
             if path == PathBuf::from("/") {
@@ -273,11 +283,13 @@ impl Filesystem for NinepServer {
         })
     }
 
-    fn rwrite<'a, 'b>(&'a self, _fid: &'b FId<Self::FId>, _offset: u64, _data: &'b [u8]) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    fn rwrite<'a, 'b>(&'a self, _fid: &'b FId<Self::FId>, _offset: u64, _data: &'b [u8]) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
         Box::pin(async move { Err(Error::No(ENOENT)) })
     }
 
-    fn rreaddir<'a, 'b>(&'a self, fid: &'b FId<Self::FId>, offset: u64, _count: u32) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    fn rreaddir<'a, 'b>(&'a self, fid: &'b FId<Self::FId>, offset: u64, _count: u32) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
         let path = fid.aux.lock().unwrap().clone();
         let entries = if path == PathBuf::from("/") {
             Self::list_root_entries_sync()
@@ -302,7 +314,8 @@ impl Filesystem for NinepServer {
         _name: &'b str,
         _perm: u32,
         _gid: u32,
-    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>>
+    where 'b: 'a {
         Box::pin(async move { Err(Error::No(ENOENT)) })
     }
 }
