@@ -315,7 +315,7 @@ impl Filesystem for NinepServer {
                 name: name.clone(),
             };
 
-            if let Ok encoded_stat) = DotL.encode_stat(&stat, 0) {
+            if let Ok(encoded_stat) = DotL.encode_stat(&stat, 0) {
                 data.extend_from_slice(&encoded_stat);
             }
 
