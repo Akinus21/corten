@@ -1,6 +1,41 @@
 use crate::db::{self, get_db_path};
 use std::path::Path;
 
+pub const NINEP_PORT: u16 = 564;
+
+fn get_pid_file() -> std::path::PathBuf {
+    db::get_db_path().parent().unwrap_or(&std::path::PathBuf::from(".")).join("corten.pid")
+}
+
+pub fn is_server_running() -> bool {
+    let pid_file = get_pid_file();
+    if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
+        if let Ok(pid) = pid_str.trim().parse::<u32>() {
+            #[cfg(unix)]
+            {
+                return unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+            }
+            #[cfg(not(unix))]
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn write_pid_file() -> std::io::Result<()> {
+    let pid_file = get_pid_file();
+    if let Some(parent) = pid_file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&pid_file, std::process::id().to_string())
+}
+
+fn cleanup_pid_file() {
+    let _ = std::fs::remove_file(get_pid_file());
+}
+
 pub fn cmd_init() {
     match db::init_db() {
         Ok(conn) => {
@@ -15,6 +50,53 @@ pub fn cmd_init() {
             std::process::exit(1);
         }
     }
+
+    if !is_server_running() {
+        println!("Starting 9P server on port {}...", NINEP_PORT);
+        start_ninep_server_bg();
+    } else {
+        println!("9P server already running.");
+    }
+}
+
+pub fn start_ninep_server_bg() {
+    cleanup_pid_file();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("ninep-server")
+        .spawn();
+
+    match child {
+        Ok(c) => {
+            if let Err(e) = write_pid_file() {
+                eprintln!("Warning: could not write PID file: {}", e);
+            }
+            println!("9P server started with PID {}.", c.id());
+        }
+        Err(e) => {
+            eprintln!("Failed to start 9P server: {}", e);
+            std::process::exit(1);
+        }
+    }
+}
+
+pub fn ninep_server_main() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    std::panic::set_hook(Box::new(|_| {
+        cleanup_pid_file();
+    }));
+    if let Err(e) = at_exit() {
+        eprintln!("Error setting exit handler: {}", e);
+    }
+    rt.block_on(async {
+        ninep_server::run_server().await.unwrap_or_else(|e| {
+            eprintln!("9P server error: {}", e);
+        });
+    });
+}
+
+fn at_exit() -> std::result::Result<(), std::boxed::Box<dyn std::error::Error>> {
+    cleanup_pid_file();
+    Ok(())
 }
 
 pub fn cmd_tags() {
