@@ -5,9 +5,6 @@
 
 REASON="${1:-}"
 SHA="${2:-}"
-BUILD_LOG="${3:-}"
-TEST_LOG="${4:-}"
-PUSH_LOG="${5:-}"
 
 BASE=$(echo "${OPENCODE_BASE_URL}" | tr -d ' \t\n\r')
 AUTH="${OPENCODE_USER}:${OPENCODE_SERVER_PASSWORD}"
@@ -45,11 +42,17 @@ if [ -z "$SESSION_ID" ]; then
     exit 0
 fi
 
-# Build message - write to temp file
+# Build message with log tails
 if [[ "$REASON" == *"_SUCCESS"* ]]; then
     echo "CI Success | Reason: $REASON | Commit: $SHA | Branch: ${GITHUB_REF:-} | Job: $JOB_URL | CI completed successfully" > /tmp/msg_text.txt
 else
     echo "CI Failure | Reason: $REASON | Commit: $SHA | Branch: ${GITHUB_REF:-} | Job: $JOB_URL" > /tmp/msg_text.txt
+    echo "" >> /tmp/msg_text.txt
+    echo "=== BUILD LOG (last 50 lines) ===" >> /tmp/msg_text.txt
+    tail -50 /tmp/build.log 2>/dev/null >> /tmp/msg_text.txt || echo "(no build log)" >> /tmp/msg_text.txt
+    echo "" >> /tmp/msg_text.txt
+    echo "=== TEST LOG (last 30 lines) ===" >> /tmp/msg_text.txt
+    tail -30 /tmp/test.log 2>/dev/null >> /tmp/msg_text.txt || echo "(no test log)" >> /tmp/msg_text.txt
 fi
 
 # Create JSON payload using Python
