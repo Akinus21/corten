@@ -56,12 +56,9 @@ fn main() {
             {
                 let cfg = ai::config::load_mount_config();
                 let mountpoint_arg = args.get(2).map(|s| s.as_str()).unwrap_or(&cfg.mount_point);
+                let home = ai::config::get_real_home_dir();
                 let mountpoint = if mountpoint_arg.starts_with("~/") {
-                    if let Some(home) = dirs::home_dir() {
-                        home.join(&mountpoint_arg[2..]).to_string_lossy().to_string()
-                    } else {
-                        mountpoint_arg.to_string()
-                    }
+                    home.join(&mountpoint_arg[2..]).to_string_lossy().to_string()
                 } else {
                     mountpoint_arg.to_string()
                 };
@@ -75,7 +72,6 @@ fn main() {
                 }
 
                 if !commands::is_server_running() {
-                    println!("Starting 9P server on port {}...", commands::NINEP_PORT);
                     commands::start_ninep_server_bg();
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 } else {
