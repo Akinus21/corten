@@ -42,10 +42,6 @@ jobs:
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
 
-      - name: Install 9P dev libraries
-        run: |
-          apt-get update && apt-get install -y libfuse-dev pkg-config
-
       - name: Build
         run: |
           source $HOME/.cargo/env 2>/dev/null || true
@@ -60,13 +56,13 @@ jobs:
         if: success()
         run: |
           echo "Verify passed"
-          .forgejo/scripts/report-to-opencode.sh "VERIFY_SUCCESS" "${{ github.sha }}" "" "" ""
+          .forgejo/scripts/report-to-opencode.sh "VERIFY_SUCCESS" "${{ github.sha }}" "" ""
 
       - name: Report failure
         if: failure()
         run: |
           echo "Verify failed"
-          .forgejo/scripts/report-to-opencode.sh "VERIFY_FAILURE" "${{ github.sha }}" "" "" ""
+          .forgejo/scripts/report-to-opencode.sh "VERIFY_FAILURE" "${{ github.sha }}" "$(cat /tmp/build.log)" "$(cat /tmp/test.log)"
 
   orchestrate:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -82,10 +78,6 @@ jobs:
         run: |
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
-
-      - name: Install 9P dev libraries
-        run: |
-          apt-get update && apt-get install -y libfuse-dev pkg-config
 
       - name: Build
         run: |
@@ -266,7 +258,7 @@ jobs:
           echo "=== Release failed at step: $GITHUB_STEP_NAME ==="
           echo "Push log:"
           cat /tmp/push.log 2>/dev/null || echo "No push.log"
-          .forgejo/scripts/report-to-opencode.sh "ORCH_FAILURE" "${{ github.sha }}" "" "" ""
+          .forgejo/scripts/report-to-opencode.sh "ORCH_FAILURE" "${{ github.sha }}" "$(cat /tmp/build.log 2>/dev/null || echo '')" "$(cat /tmp/test.log 2>/dev/null || echo '')" "$(cat /tmp/push.log 2>/dev/null || echo '')"
 
   handle-issue:
     if: github.event_name == 'issues'

@@ -70,7 +70,7 @@ pub fn cmd_tag(file_path: &str, tags_input: &str) {
     let canonical_path = std::fs::canonicalize(file_path)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|_| {
-            eprintln!("Warning: Could not resolve absolute path for '{}', using as-is. File may not be accessible via FUSE mount.", file_path);
+            eprintln!("Warning: Could not resolve absolute path for '{}', using as-is.", file_path);
             file_path.to_string()
         });
 
