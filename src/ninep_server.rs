@@ -33,7 +33,7 @@ impl NinepServer {
         }
     }
 
-    fn list_root_entries(&self) -> Vec<DirEntry> {
+    fn list_root_entries_sync() -> Vec<DirEntry> {
         let mut entries = Vec::new();
         entries.push(DirEntry {
             qid: ROOT_QID,
@@ -53,7 +53,11 @@ impl NinepServer {
                 for (i, (id, tag_name, _)) in tags.iter().enumerate() {
                     if !tag_name.contains('/') && !tag_name.contains(".Trash") {
                         entries.push(DirEntry {
-                            qid: Self::get_tag_qid(*id),
+                            qid: QId {
+                                typ: QIdType::DIR,
+                                version: 1,
+                                path: 100 + (*id as u64),
+                            },
                             offset: (i + 3) as u64,
                             typ: 1,
                             name: tag_name.clone(),
@@ -65,7 +69,7 @@ impl NinepServer {
         entries
     }
 
-    fn list_tag_entries(&self, tag_name: &str) -> Vec<DirEntry> {
+    fn list_tag_entries_sync(tag_name: &str) -> Vec<DirEntry> {
         let mut entries = Vec::new();
         entries.push(DirEntry {
             qid: ROOT_QID,
@@ -107,7 +111,11 @@ impl NinepServer {
                     if child_name.starts_with(&prefix) {
                         let child_short_name = &child_name[prefix.len()..];
                         entries.push(DirEntry {
-                            qid: Self::get_tag_qid(child_id),
+                            qid: QId {
+                                typ: QIdType::DIR,
+                                version: 1,
+                                path: 100 + (child_id as u64),
+                            },
                             offset: (entries.len() + 1) as u64,
                             typ: 1,
                             name: child_short_name.to_string(),
@@ -254,7 +262,7 @@ impl Filesystem for NinepServer {
                     .unwrap_or_default();
                 for (file_path, _, _, _) in file_tags {
                     let fpath = std::path::Path::new(&file_path);
-                    if fpath.file_name().map(|n| n.to_string_lossy().to_string()) == Some(file_name.clone()) {
+                    if fpath.file_name().map(|n| n.to_string_lossy().to_string()) == Some(file_name) {
                         match std::fs::read(&file_path) {
                             Ok(content) => {
                                 let start = offset as usize;
@@ -284,12 +292,12 @@ impl Filesystem for NinepServer {
         let path = fid.aux.lock().unwrap().clone();
 
         let entries = if path == PathBuf::from("/") {
-            self.list_root_entries()
+            Self::list_root_entries_sync()
         } else {
             let tag_name = path.file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            self.list_tag_entries(&tag_name)
+            Self::list_tag_entries_sync(&tag_name)
         };
 
         let mut dir_data = DirEntryData::new();
@@ -313,7 +321,7 @@ impl Filesystem for NinepServer {
     }
 }
 
-pub async fn start_server(port: u16) -> Result<()> {
+pub async fn start_server(port: u16) -> std::result::Result<(), String> {
     let server = NinepServer::new();
     let listen_addr = format!("tcp!0.0.0.0!{}", port);
 
@@ -322,9 +330,9 @@ pub async fn start_server(port: u16) -> Result<()> {
 
     rs9p::srv::srv_async(server, &listen_addr)
         .await
-        .map_err(|e| e)
+        .map_err(|e| format!("9P server error: {}", e))
 }
 
-pub async fn run_server() -> Result<()> {
+pub async fn run_server() -> std::result::Result<(), String> {
     start_server(NINEP_PORT).await
 }
