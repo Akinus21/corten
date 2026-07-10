@@ -54,10 +54,50 @@ fn main() {
         "mount" => {
             #[cfg(feature = "ninep")]
             {
-                let port = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(564);
-                tokio::runtime::Runtime::new()
-                    .unwrap()
-                    .block_on(ninep_server::start_server(port));
+                let mountpoint = args.get(2).map(|s| s.as_str()).unwrap_or("/mnt/corten");
+
+                if !std::path::Path::new(mountpoint).exists() {
+                    eprintln!("Mount point '{}' does not exist. Creating...", mountpoint);
+                    if let Err(e) = std::fs::create_dir_all(mountpoint) {
+                        eprintln!("Error creating mount point: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+
+                if !commands::is_server_running() {
+                    println!("Starting 9P server on port {}...", commands::NINEP_PORT);
+                    commands::start_ninep_server_bg();
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                } else {
+                    println!("9P server already running.");
+                }
+
+                let port = commands::NINEP_PORT;
+                let output = std::process::Command::new("mount")
+                    .args(&[
+                        "-t", "9p",
+                        "-o", &format!("trans=tcp,port={},version=9p2000.L", port),
+                        "127.0.0.1",
+                        mountpoint,
+                    ])
+                    .output();
+
+                match output {
+                    Ok(out) => {
+                        if out.status.success() {
+                            println!("Mounted corten at {}", mountpoint);
+                        } else {
+                            let stderr = String::from_utf8_lossy(&out.stderr);
+                            eprintln!("Mount failed: {}", stderr);
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Failed to run mount command: {}", e);
+                        eprintln!("Try running manually: mount -t 9p -o trans=tcp,port={},version=9p2000.L 127.0.0.1 {}", port, mountpoint);
+                        std::process::exit(1);
+                    }
+                }
             }
             #[cfg(not(feature = "ninep"))]
             {
@@ -126,6 +166,17 @@ fn main() {
                     eprintln!("          corten files \"work and not archived\"");
                     std::process::exit(1);
                 }
+            }
+        }
+        "ninep-server" => {
+            #[cfg(feature = "ninep")]
+            {
+                commands::ninep_server_main();
+            }
+            #[cfg(not(feature = "ninep"))]
+            {
+                eprintln!("9P support not enabled.");
+                std::process::exit(1);
             }
         }
         "mcp" => {
