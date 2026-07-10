@@ -1,6 +1,7 @@
 #![cfg(feature = "ninep")]
 
 use crate::db;
+use async_trait::async_trait;
 use rs9p::fcall::{FCall, QId, QIdType, Stat, Data, DirEntry, DirEntryData, GetAttrMask};
 use rs9p::srv::{Filesystem, FId};
 use rs9p::{Result, errno::ENOENT, Error};
@@ -128,6 +129,7 @@ impl NinepServer {
     }
 }
 
+#[async_trait]
 impl Filesystem for NinepServer {
     type FId = NinepFid;
 
@@ -262,7 +264,7 @@ impl Filesystem for NinepServer {
                     .unwrap_or_default();
                 for (file_path, _, _, _) in file_tags {
                     let fpath = std::path::Path::new(&file_path);
-                    if fpath.file_name().map(|n| n.to_string_lossy().to_string()) == Some(file_name) {
+                    if fpath.file_name().map(|n| n.to_string_lossy().to_string()) == Some(file_name.clone()) {
                         match std::fs::read(&file_path) {
                             Ok(content) => {
                                 let start = offset as usize;
