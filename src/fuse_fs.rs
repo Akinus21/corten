@@ -2,7 +2,7 @@
 
 use crate::db;
 use fuse::{
-    FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry, ReplyWrite,
+    FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
 };
 use libc::{ENOENT, ENOSYS};
 use std::collections::HashMap;
@@ -512,7 +512,7 @@ impl Filesystem for CortenFs {
             for (id, tag_name, _) in &tags {
                 // Only show top-level tags at root (no '/' in name)
                 // Filter out .Trash directories (system trash)
-                if !tag_name.contains('/') && !tag_name.starts_with(".Trash") {
+                if !tag_name.contains('/') && !tag_name.contains(".Trash") {
                     all_entries.push((*id as u64 + 10, all_entries.len() as i64, FileType::Directory, tag_name.as_str()));
                 }
             }
@@ -1072,6 +1072,58 @@ impl Filesystem for CortenFs {
                     }
                 }
             }
+            reply.error(ENOENT);
+            return;
+        }
+
+        // Handle move between tag directories
+        if parent > 10 && newparent > 10 && parent != newparent {
+            eprintln!("FUSE rename: detecting move between tag directories");
+
+            // Get source tag name
+            let source_tag_id = (parent - 10) as i64;
+            let source_tag_name = if let Ok(tags) = db::get_all_tags(&self.db) {
+                tags.iter().find(|(id, _, _)| *id == source_tag_id).map(|(_, n, _)| n.clone())
+            } else {
+                None
+            };
+
+            // Get destination tag name
+            let dest_tag_id = (newparent - 10) as i64;
+            let dest_tag_name = if let Ok(tags) = db::get_all_tags(&self.db) {
+                tags.iter().find(|(id, _, _)| *id == dest_tag_id).map(|(_, n, _)| n.clone())
+            } else {
+                None
+            };
+
+            if let (Some(st_name), Some(dt_name)) = (source_tag_name, dest_tag_name) {
+                // Construct the file path
+                let docs_dir = dirs::home_dir().unwrap_or_default().join("Documents");
+                let old_file_path = docs_dir.join(name_str.as_ref());
+                let new_file_path = docs_dir.join(newname_str.as_ref());
+
+                // Untag from source
+                if let Ok(_) = db::untag_file(&self.db, &old_file_path.to_string_lossy(), &st_name) {
+                    eprintln!("FUSE rename: untagged '{}' from file {:?}", st_name, old_file_path);
+                }
+
+                // Tag with destination (only the exact tag, not parents)
+                if let Err(e) = db::tag_file_with_parents(&self.db, &new_file_path.to_string_lossy(), &dt_name) {
+                    eprintln!("FUSE rename: failed to tag file with '{}': {}", dt_name, e);
+                } else {
+                    eprintln!("FUSE rename: tagged file with '{}'", dt_name);
+                }
+
+                // Update inode mapping
+                let old_path_str = String::from(old_file_path.to_string_lossy());
+                let new_path_str = String::from(new_file_path.to_string_lossy());
+                if let Some(ino) = self.inode_to_path.iter().find(|(_, v)| v.as_str() == old_path_str.as_str()).map(|(k, _)| *k) {
+                    self.inode_to_path.insert(ino, new_path_str);
+                }
+
+                reply.ok();
+                return;
+            }
         }
 
         reply.error(ENOENT);
@@ -1094,7 +1146,7 @@ pub fn mount_filesystem(mount_path: &str) -> Result<(), String> {
     // Block here until unmounted — do NOT spawn a thread.
     // When this returns, the mount is gone.
     eprintln!("About to call mount2...");
-    fuse::mount2(CortenFs::new(), &Path::new(mount_path), &[
+        fuse::mount2(CortenFs::new(), &Path::new(mount_path), &[
         fuse::MountOption::AutoUnmount,
         fuse::MountOption::AllowOther,
     ])
