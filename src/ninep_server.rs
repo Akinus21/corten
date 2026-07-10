@@ -1,0 +1,452 @@
+#![cfg(feature = "ninep")]
+
+use crate::db;
+use rs9p::fcall::{FCall, QId, QIdType, Stat, Data, DirEntry, DirEntryData, GetAttrMask};
+use rs9p::srv::{Filesystem, FId};
+use rs9p::{Result, errno::ENOENT, Error};
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+const ROOT_QID: QId = QId {
+    typ: QIdType::DIR,
+    version: 1,
+    path: 1,
+};
+
+const NINEP_PORT: u16 = 564;
+
+pub type NinepFid = Arc<Mutex<PathBuf>>;
+
+#[derive(Clone)]
+pub struct NinepServer;
+
+impl NinepServer {
+    pub fn new() -> Self {
+        Self
+    }
+
+    fn list_root_entries_sync() -> Vec<DirEntry> {
+        let mut entries = Vec::new();
+        entries.push(DirEntry {
+            qid: ROOT_QID,
+            offset: 1,
+            typ: 1,
+            name: ".".to_string(),
+        });
+        entries.push(DirEntry {
+            qid: ROOT_QID,
+            offset: 2,
+            typ: 1,
+            name: "..".to_string(),
+        });
+
+        if let Ok(conn) = db::init_db() {
+            if let Ok(tags) = db::get_all_tags(&conn) {
+                for (i, (id, tag_name, _)) in tags.iter().enumerate() {
+                    if !tag_name.contains('/') && !tag_name.contains(".Trash") {
+                        entries.push(DirEntry {
+                            qid: QId {
+                                typ: QIdType::DIR,
+                                version: 1,
+                                path: 100 + (*id as u64),
+                            },
+                            offset: (i + 3) as u64,
+                            typ: 1,
+                            name: tag_name.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        entries
+    }
+
+    fn list_tag_entries_sync(tag_name: &str) -> Vec<DirEntry> {
+        let mut entries = Vec::new();
+        entries.push(DirEntry {
+            qid: ROOT_QID,
+            offset: 1,
+            typ: 1,
+            name: ".".to_string(),
+        });
+        entries.push(DirEntry {
+            qid: ROOT_QID,
+            offset: 2,
+            typ: 1,
+            name: "..".to_string(),
+        });
+
+        if let Ok(conn) = db::init_db() {
+            if let Ok(file_tags) = db::get_all_file_tags(&conn) {
+                for (path, _, ft_tag_name, _) in file_tags {
+                    if ft_tag_name == tag_name {
+                        let file_name = std::path::Path::new(&path)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| path.clone());
+                        entries.push(DirEntry {
+                            qid: QId {
+                                typ: QIdType::FILE,
+                                version: 1,
+                                path: 0,
+                            },
+                            offset: (entries.len() + 1) as u64,
+                            typ: 2,
+                            name: file_name,
+                        });
+                    }
+                }
+            }
+            if let Ok(tags) = db::get_all_tags(&conn) {
+                let prefix = format!("{}/", tag_name);
+                for (child_id, child_name, _) in tags {
+                    if child_name.starts_with(&prefix) {
+                        let child_short_name = &child_name[prefix.len()..];
+                        entries.push(DirEntry {
+                            qid: QId {
+                                typ: QIdType::DIR,
+                                version: 1,
+                                path: 100 + (child_id as u64),
+                            },
+                            offset: (entries.len() + 1) as u64,
+                            typ: 1,
+                            name: child_short_name.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        entries
+    }
+}
+
+impl Filesystem for NinepServer {
+    type FId = NinepFid;
+
+    fn rversion<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        msize: u32,
+        ver: &'life1 str,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        Box::pin(async move {
+            Ok(FCall::RVersion {
+                msize,
+                version: "9P2000.L".to_string(),
+            })
+        })
+    }
+
+    fn rauth<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        _fid: &'life1 FId<Self::FId>,
+        _uname: &'life2 str,
+        _aname: &'life3 str,
+        _n_uname: u32,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+    {
+        Box::pin(async move { Err(Error::No(ENOENT)) })
+    }
+
+    fn rattach<'life0, 'life1, 'life2, 'life3, 'life4, 'async_trait>(
+        &'life0 self,
+        fid: &'life1 FId<Self::FId>,
+        _afid: Option<&'life2 FId<Self::FId>>,
+        _uname: &'life3 str,
+        _aname: &'life4 str,
+        _n_uname: u32,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        'life4: 'async_trait,
+    {
+        let path = PathBuf::from("/");
+        Box::pin(async move {
+            *fid.aux.lock().unwrap() = path;
+            Ok(FCall::RAttach { qid: ROOT_QID })
+        })
+    }
+
+    fn rwalk<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        fid: &'life1 FId<Self::FId>,
+        newfid: &'life2 FId<Self::FId>,
+        wnames: &'life3 [String],
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+    {
+        let path = fid.aux.lock().unwrap().clone();
+        let wnames = wnames.to_vec();
+        Box::pin(async move {
+            let mut path = path;
+            for name in &wnames {
+                match name.as_str() {
+                    "." => continue,
+                    ".." => {
+                        if path != PathBuf::from("/") {
+                            path.pop();
+                        }
+                    }
+                    _ => {
+                        path = path.join(name);
+                    }
+                }
+            }
+            *newfid.aux.lock().unwrap() = path;
+            Ok(FCall::RWalk { wqids: vec![ROOT_QID] })
+        })
+    }
+
+    fn rclunk<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        fid: &'life1 FId<Self::FId>,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        Box::pin(async move {
+            *fid.aux.lock().unwrap() = PathBuf::new();
+            Ok(FCall::RClunk)
+        })
+    }
+
+    fn rremove<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _fid: &'life1 FId<Self::FId>,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        Box::pin(async move { Err(Error::No(ENOENT)) })
+    }
+
+    fn rgetattr<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        fid: &'life1 FId<Self::FId>,
+        _req_mask: GetAttrMask,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        let path = fid.aux.lock().unwrap().clone();
+        Box::pin(async move {
+            let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
+            let qid = if is_dir {
+                ROOT_QID
+            } else {
+                QId {
+                    typ: QIdType::FILE,
+                    version: 1,
+                    path: 0,
+                }
+            };
+            let stat = Stat {
+                mode: if is_dir { 0o755 | 0o40000 } else { 0o644 | 0o100000 },
+                uid: 0,
+                gid: 0,
+                nlink: 1,
+                rdev: 0,
+                size: 0,
+                blksize: 512,
+                blocks: 0,
+                atime: rs9p::fcall::Time { sec: 0, nsec: 0 },
+                mtime: rs9p::fcall::Time { sec: 0, nsec: 0 },
+                ctime: rs9p::fcall::Time { sec: 0, nsec: 0 },
+            };
+            Ok(FCall::RGetAttr {
+                valid: GetAttrMask::all(),
+                qid,
+                stat,
+            })
+        })
+    }
+
+    fn rlopen<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _fid: &'life1 FId<Self::FId>,
+        _flags: u32,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        Box::pin(async move {
+            Ok(FCall::RlOpen {
+                qid: ROOT_QID,
+                iounit: 65536,
+            })
+        })
+    }
+
+    fn rlcreate<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        _fid: &'life1 FId<Self::FId>,
+        _name: &'life2 str,
+        _flags: u32,
+        _mode: u32,
+        _gid: u32,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+    {
+        Box::pin(async move { Err(Error::No(ENOENT)) })
+    }
+
+    fn rread<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        fid: &'life1 FId<Self::FId>,
+        offset: u64,
+        count: u32,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        let path = fid.aux.lock().unwrap().clone();
+        Box::pin(async move {
+            if path == PathBuf::from("/") {
+                return Ok(FCall::RRead { data: Data(vec![]) });
+            }
+            if let Ok(conn) = db::init_db() {
+                if let Ok(file_tags) = db::get_all_file_tags(&conn) {
+                    let file_name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    for (file_path, _, _, _) in file_tags {
+                        let fpath = std::path::Path::new(&file_path);
+                        if fpath.file_name().map(|n| n.to_string_lossy().to_string())
+                            == Some(file_name.clone())
+                        {
+                            match std::fs::read(&file_path) {
+                                Ok(content) => {
+                                    let start = offset as usize;
+                                    let end = (offset as usize + count as usize).min(content.len());
+                                    if start >= content.len() {
+                                        return Ok(FCall::RRead { data: Data(vec![]) });
+                                    }
+                                    return Ok(FCall::RRead {
+                                        data: Data(content[start..end].to_vec()),
+                                    });
+                                }
+                                Err(_) => return Ok(FCall::RRead { data: Data(vec![]) }),
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(FCall::RRead { data: Data(vec![]) })
+        })
+    }
+
+    fn rwrite<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        _fid: &'life1 FId<Self::FId>,
+        _offset: u64,
+        _data: &'life2 Data,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+    {
+        Box::pin(async move { Err(Error::No(ENOENT)) })
+    }
+
+    fn rreaddir<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        fid: &'life1 FId<Self::FId>,
+        offset: u64,
+        _count: u32,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        let path = fid.aux.lock().unwrap().clone();
+        let entries = if path == PathBuf::from("/") {
+            Self::list_root_entries_sync()
+        } else {
+            let tag_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            Self::list_tag_entries_sync(&tag_name)
+        };
+        Box::pin(async move {
+            let mut dir_data = DirEntryData::new();
+            for entry in entries.iter().skip(offset as usize) {
+                dir_data.push(entry.clone());
+            }
+            Ok(FCall::RReadDir {
+                data: dir_data,
+            })
+        })
+    }
+
+    fn rmkdir<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        _parent: &'life1 FId<Self::FId>,
+        _name: &'life2 str,
+        _perm: u32,
+        _gid: u32,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+    {
+        Box::pin(async move { Err(Error::No(ENOENT)) })
+    }
+}
+
+pub async fn start_server(port: u16) -> std::result::Result<(), String> {
+    let server = NinepServer::new();
+    let listen_addr = format!("tcp!0.0.0.0!{}", port);
+
+    eprintln!("Starting 9P server on port {}...", port);
+    eprintln!("Mount with: mount -t 9p -o trans=tcp,port={},version=9p2000.L 127.0.0.1 /mnt/corten", port);
+
+    rs9p::srv::srv_async(server, &listen_addr)
+        .await
+        .map_err(|e| format!("9P server error: {}", e))
+}
+
+pub async fn run_server() -> std::result::Result<(), String> {
+    start_server(NINEP_PORT).await
+}

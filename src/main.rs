@@ -7,8 +7,8 @@ mod mcp;
 mod suggest;
 mod watcher;
 
-#[cfg(feature = "fuse")]
-mod fuse_fs;
+#[cfg(feature = "ninep")]
+mod ninep_server;
 
 use std::env;
 
@@ -24,14 +24,9 @@ fn main() {
             println!("  help         Show this help message");
             println!("  init         Initialize the corten database");
             println!("  tags         List all tags");
-            #[cfg(feature = "fuse")]
-            println!("  mount        Mount the tagged filesystem");
-            #[cfg(not(feature = "fuse"))]
-            println!("  mount        Mount the tagged filesystem (requires --features fuse)");
-            #[cfg(feature = "fuse")]
-            println!("  unmount      Unmount the tagged filesystem");
-            #[cfg(not(feature = "fuse"))]
-            println!("  unmount      Unmount the tagged filesystem (requires --features fuse)");
+            println!("  mount        Mount the tagged filesystem via 9P");
+            println!("               Usage: corten mount [port] (default: 564)");
+            println!("               Then mount with: mount -t 9p -o trans=tcp,port=564,version=9p2000.L 127.0.0.1 /mnt/corten");
             println!("  daemon       Start the daemon (filewatcher, AI recommendations)");
             println!("  suggest      Prompt corten for label suggestions");
             println!("               Usage: corten suggest [path]");
@@ -56,23 +51,19 @@ fn main() {
         "tags" => {
             commands::cmd_tags();
         }
-        #[cfg(feature = "fuse")]
         "mount" => {
-            commands::cmd_mount();
-        }
-        #[cfg(not(feature = "fuse"))]
-        "mount" => {
-            eprintln!("FUSE support not enabled. Rebuild with --features fuse to enable mount/unmount.");
-            std::process::exit(1);
-        }
-        #[cfg(feature = "fuse")]
-        "unmount" => {
-            commands::cmd_unmount();
-        }
-        #[cfg(not(feature = "fuse"))]
-        "unmount" => {
-            eprintln!("FUSE support not enabled. Rebuild with --features fuse to enable mount/unmount.");
-            std::process::exit(1);
+            #[cfg(feature = "ninep")]
+            {
+                let port = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(564);
+                tokio::runtime::Runtime::new()
+                    .unwrap()
+                    .block_on(ninep_server::start_server(port));
+            }
+            #[cfg(not(feature = "ninep"))]
+            {
+                eprintln!("9P support not enabled. Rebuild with --features ninep to enable mount.");
+                std::process::exit(1);
+            }
         }
         "daemon" => {
             commands::cmd_daemon();
