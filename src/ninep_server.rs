@@ -204,8 +204,8 @@ impl Filesystem for NinepServer {
     }
 
     fn rgetattr<'a, 'b>(&'a self, fid: &'b FId<Self::FId>, _req_mask: GetAttrMask) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+        let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
-            let path = fid.aux.lock().unwrap().clone();
             let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
             let qid = if is_dir {
                 ROOT_QID
@@ -241,8 +241,8 @@ impl Filesystem for NinepServer {
     }
 
     fn rread<'a, 'b>(&'a self, fid: &'b FId<Self::FId>, offset: u64, count: u32) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+        let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
-            let path = fid.aux.lock().unwrap().clone();
             if path == PathBuf::from("/") {
                 return Ok(FCall::RRead { data: Data(vec![]) });
             }
@@ -278,16 +278,16 @@ impl Filesystem for NinepServer {
     }
 
     fn rreaddir<'a, 'b>(&'a self, fid: &'b FId<Self::FId>, offset: u64, _count: u32) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'a>> {
+        let path = fid.aux.lock().unwrap().clone();
+        let entries = if path == PathBuf::from("/") {
+            Self::list_root_entries_sync()
+        } else {
+            let tag_name = path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            Self::list_tag_entries_sync(&tag_name)
+        };
         Box::pin(async move {
-            let path = fid.aux.lock().unwrap().clone();
-            let entries = if path == PathBuf::from("/") {
-                Self::list_root_entries_sync()
-            } else {
-                let tag_name = path.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                Self::list_tag_entries_sync(&tag_name)
-            };
             let mut dir_data = DirEntryData::new();
             for entry in entries.iter().skip(offset as usize) {
                 dir_data.push(entry.clone());
