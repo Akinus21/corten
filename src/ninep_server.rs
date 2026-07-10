@@ -4,9 +4,9 @@ use crate::db;
 use async_trait::async_trait;
 use rs9p::fcall::{FCall, QId, QIdType, Stat, Data, DirEntry, DirEntryData, GetAttrMask};
 use rs9p::srv::{Filesystem, FId};
-use rs9p::{Result, errno::ENOENT};
+use rs9p::{Result, errno::ENOENT, Error};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const ROOT_QID: QId = QId {
     typ: QIdType::DIR,
@@ -16,9 +16,17 @@ const ROOT_QID: QId = QId {
 
 const NINEP_PORT: u16 = 564;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct NinepFid {
-    pub path: Arc<PathBuf>,
+    pub path: Arc<Mutex<PathBuf>>,
+}
+
+impl Default for NinepFid {
+    fn default() -> Self {
+        Self {
+            path: Arc::new(Mutex::new(PathBuf::new())),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -153,7 +161,7 @@ impl Filesystem for NinepServer {
         _aname: &str,
         _n_uname: u32,
     ) -> Result<FCall> {
-        let path = Arc::new(PathBuf::from("/"));
+        let path = Arc::new(Mutex::new(PathBuf::from("/")));
         fid.aux = NinepFid { path };
         Ok(FCall::RAttach { qid: ROOT_QID })
     }
@@ -164,28 +172,27 @@ impl Filesystem for NinepServer {
         newfid: &FId<Self::FId>,
         wnames: &[String],
     ) -> Result<FCall> {
-        let mut path = (*fid.aux.path).clone();
+        let path = (*fid.aux.path.lock().unwrap()).clone();
 
         for name in wnames {
             match name.as_str() {
                 "." => continue,
                 ".." => {
                     if path != PathBuf::from("/") {
-                        path.pop();
+                        *newfid.aux.path.lock().unwrap() = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
                     }
                 }
                 _ => {
-                    path = path.join(name);
+                    *newfid.aux.path.lock().unwrap() = path.join(name);
                 }
             }
         }
 
-        newfid.aux = NinepFid { path: Arc::new(path) };
         Ok(FCall::RWalk { wqids: vec![ROOT_QID] })
     }
 
     async fn rclunk(&self, fid: &FId<Self::FId>) -> Result<FCall> {
-        fid.aux = NinepFid::default();
+        *fid.aux.path.lock().unwrap() = PathBuf::new();
         Ok(FCall::RClunk)
     }
 
@@ -194,7 +201,7 @@ impl Filesystem for NinepServer {
     }
 
     async fn rgetattr(&self, fid: &FId<Self::FId>, _req_mask: GetAttrMask) -> Result<FCall> {
-        let path = &*fid.aux.path;
+        let path = &*fid.aux.path.lock().unwrap();
         let is_dir = path == &PathBuf::from("/") || path.to_string_lossy().contains("/");
 
         let qid = if is_dir {
@@ -247,7 +254,7 @@ impl Filesystem for NinepServer {
     }
 
     async fn rread(&self, fid: &FId<Self::FId>, offset: u64, count: u32) -> Result<FCall> {
-        let path = &*fid.aux.path;
+        let path = &*fid.aux.path.lock().unwrap();
 
         if path == &PathBuf::from("/") {
             return Ok(FCall::RRead { data: Data(vec![]) });
@@ -287,7 +294,7 @@ impl Filesystem for NinepServer {
     }
 
     async fn rreaddir(&self, fid: &FId<Self::FId>, offset: u64, _count: u32) -> Result<FCall> {
-        let path = &*fid.aux.path;
+        let path = &*fid.aux.path.lock().unwrap();
 
         let entries = if path == &PathBuf::from("/") {
             self.list_root_entries()
