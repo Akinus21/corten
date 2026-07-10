@@ -27,7 +27,7 @@ pub fn get_real_home_dir() -> PathBuf {
             if ret == 0 && !result.is_null() {
                 let dir = unsafe { (*result).pw_dir };
                 if !dir.is_null() {
-                    return PathBuf::from(unsafe { CStr::from_ptr(dir).to_string_lossy() });
+                    return PathBuf::from(unsafe { CStr::from_ptr(dir).to_string_lossy().into_owned() });
                 }
             }
         }
