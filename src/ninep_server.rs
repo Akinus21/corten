@@ -313,37 +313,9 @@ impl Filesystem for NinepServer {
     ) -> Result<FCall> {
         Err(Error::No(ENOENT))
     }
-
-    async fn rrename(
-        &self,
-        _fid: &FId<Self::FId>,
-        _newparent: &FId<Self::FId>,
-        _name: &str,
-    ) -> Result<FCall> {
-        Err(Error::No(ENOENT))
-    }
-
-    async fn rrenameat(
-        &self,
-        _oldparent: &FId<Self::FId>,
-        _oldname: &str,
-        _newparent: &FId<Self::FId>,
-        _newname: &str,
-    ) -> Result<FCall> {
-        Err(Error::No(ENOENT))
-    }
-
-    async fn runlinkat(
-        &self,
-        _dir: &FId<Self::FId>,
-        _name: &str,
-        _flags: u32,
-    ) -> Result<FCall> {
-        Err(Error::No(ENOENT))
-    }
 }
 
-pub async fn start_server(port: u16) -> Result<(), Error> {
+pub async fn start_server(port: u16) -> Result<()> {
     let server = NinepServer::new();
     let listen_addr = format!("tcp!0.0.0.0!{}", port);
 
@@ -355,6 +327,6 @@ pub async fn start_server(port: u16) -> Result<(), Error> {
         .map_err(|e| e)
 }
 
-pub async fn run_server() -> Result<(), Error> {
+pub async fn run_server() -> Result<()> {
     start_server(NINEP_PORT).await
 }
