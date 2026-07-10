@@ -164,7 +164,6 @@ impl Filesystem for CortenFs {
         eprintln!("FUSE init called");
         let _ = config.set_max_write(1024 * 1024);
         let _ = config.set_max_readahead(1024 * 1024);
-        let _ = config.set_max_pages(256);
         Ok(())
     }
 
