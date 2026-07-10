@@ -41,6 +41,27 @@ pub fn load_config() -> OllamaConfig {
         .unwrap_or_default()
 }
 
+/// Load mount configuration from ~/.config/corten/config.toml
+pub fn load_mount_config() -> MountConfig {
+    let config_path = get_config_path();
+
+    if !config_path.exists() {
+        if let Err(e) = create_default_config(&config_path) {
+            eprintln!("Warning: failed to create default config: {}", e);
+        }
+        return MountConfig::default();
+    }
+
+    let contents = match std::fs::read_to_string(&config_path) {
+        Ok(c) => c,
+        Err(_) => return MountConfig::default(),
+    };
+
+    toml::from_str(&contents)
+        .map(|config: Config| config.mount)
+        .unwrap_or_default()
+}
+
 fn get_config_path() -> PathBuf {
     let mut path = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     path.push(".config");
@@ -64,6 +85,10 @@ model = "minimax-m2.7:cloud"
 enabled = true
 watch_dirs = ["~/Documents", "~/Downloads"]
 auto_tag_threshold = 0.85
+
+# Mount configuration
+[mount]
+mount_point = "~/Corten"
 "#;
     std::fs::write(config_path, default_config)
 }
@@ -71,6 +96,20 @@ auto_tag_threshold = 0.85
 #[derive(Debug, Deserialize)]
 struct Config {
     ollama: OllamaConfig,
+    mount: MountConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MountConfig {
+    pub mount_point: String,
+}
+
+impl Default for MountConfig {
+    fn default() -> Self {
+        Self {
+            mount_point: "~/Corten".to_string(),
+        }
+    }
 }
 
 /// Get all tags from the database formatted for prompt injection.

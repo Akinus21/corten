@@ -54,7 +54,8 @@ fn main() {
         "mount" => {
             #[cfg(feature = "ninep")]
             {
-                let mountpoint_arg = args.get(2).map(|s| s.as_str()).unwrap_or("~/Corten");
+                let cfg = ai::config::load_mount_config();
+                let mountpoint_arg = args.get(2).map(|s| s.as_str()).unwrap_or(&cfg.mount_point);
                 let mountpoint = if mountpoint_arg.starts_with("~/") {
                     if let Some(home) = dirs::home_dir() {
                         home.join(&mountpoint_arg[2..]).to_string_lossy().to_string()
