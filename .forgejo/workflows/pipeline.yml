@@ -42,19 +42,19 @@ jobs:
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
 
-      - name: Install FUSE dev libraries
+      - name: Install 9P dev libraries
         run: |
           apt-get update && apt-get install -y libfuse-dev pkg-config
 
       - name: Build
         run: |
           source $HOME/.cargo/env 2>/dev/null || true
-          cargo build --release --features fuse 2>&1 | tee /tmp/build.log
+          cargo build --release --features ninep 2>&1 | tee /tmp/build.log
 
       - name: Test
         run: |
           source $HOME/.cargo/env 2>/dev/null || true
-          cargo test --release --features fuse 2>&1 | tee /tmp/test.log
+          cargo test --release --features ninep 2>&1 | tee /tmp/test.log
 
       - name: Report success
         if: success()
@@ -83,19 +83,19 @@ jobs:
           git config --global user.email "$BOT_EMAIL"
           git config --global user.name "$BOT_NAME"
 
-      - name: Install FUSE dev libraries
+      - name: Install 9P dev libraries
         run: |
           apt-get update && apt-get install -y libfuse-dev pkg-config
 
       - name: Build
         run: |
           source $HOME/.cargo/env 2>/dev/null || true
-          cargo build --release --features fuse 2>&1 | tee /tmp/build.log
+          cargo build --release --features ninep 2>&1 | tee /tmp/build.log
 
       - name: Test
         run: |
           source $HOME/.cargo/env 2>/dev/null || true
-          cargo test --release --features fuse 2>&1 | tee /tmp/test.log
+          cargo test --release --features ninep 2>&1 | tee /tmp/test.log
 
       - name: Get version
         id: version

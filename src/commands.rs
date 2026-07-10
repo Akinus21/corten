@@ -1,9 +1,6 @@
 use crate::db::{self, get_db_path};
 use std::path::Path;
 
-#[cfg(feature = "fuse")]
-use crate::fuse_fs;
-
 pub fn cmd_init() {
     match db::init_db() {
         Ok(conn) => {
@@ -44,52 +41,6 @@ pub fn cmd_tags() {
             eprintln!("Error fetching tags: {}", e);
             std::process::exit(1);
         }
-    }
-}
-
-#[cfg(feature = "fuse")]
-pub fn cmd_mount() {
-    let mount_path = dirs::home_dir()
-        .map(|h| h.join("Corten"))
-        .unwrap_or_else(|| std::path::PathBuf::from("./Corten"))
-        .to_string_lossy()
-        .to_string();
-
-    std::fs::create_dir_all(&mount_path).unwrap_or_else(|e| {
-        eprintln!("Failed to create mount point: {}", e);
-        std::process::exit(1);
-    });
-
-    println!("Mounting filesystem at {}...", mount_path);
-    println!("Press Ctrl+C to unmount.");
-
-    match fuse_fs::mount_filesystem(&mount_path) {
-        Ok(()) => println!("Filesystem unmounted."),
-        Err(e) => {
-            eprintln!("Error mounting filesystem: {}", e);
-            std::process::exit(1);
-        }
-    }
-}
-
-#[cfg(feature = "fuse")]
-pub fn cmd_unmount() {
-    #[cfg(feature = "fuse")]
-    {
-        match fuse_fs::unmount_filesystem() {
-            Ok(()) => {
-                println!("Unmounted filesystem.");
-            }
-            Err(e) => {
-                eprintln!("Error unmounting filesystem: {}", e);
-                std::process::exit(1);
-            }
-        }
-    }
-    #[cfg(not(feature = "fuse"))]
-    {
-        eprintln!("FUSE support not enabled. Rebuild with --features fuse to enable mount/unmount.");
-        std::process::exit(1);
     }
 }
 

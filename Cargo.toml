@@ -9,6 +9,7 @@ license = "MIT"
 [features]
 default = []
 fuse = ["dep:fuse"]
+ninep = ["dep:rs9p"]
 
 [dependencies]
 rusqlite = { version = "0.31", features = ["bundled"] }
@@ -36,9 +37,15 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 serde_json = "1.0"
 toml = "0.8"
 
+# FUSE filesystem
 [dependencies.fuse]
 package = "fuser"
 version = "0.12"
+optional = true
+
+# 9P filesystem
+[dependencies.rs9p]
+version = "0.13"
 optional = true
 
 
