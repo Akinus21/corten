@@ -40,6 +40,8 @@ fn cleanup_pid_file() {
 }
 
 pub fn cmd_init() {
+    let is_root = unsafe { libc::geteuid() } == 0;
+    
     match db::init_db() {
         Ok(conn) => {
             let db_path = get_db_path();
@@ -53,13 +55,41 @@ pub fn cmd_init() {
             std::process::exit(1);
         }
     }
+    
+    if is_root {
+        if let Err(e) = setup_corten_group() {
+            eprintln!("Warning: could not set up corten group: {}", e);
+        }
+    } else {
+        println!("Note: Run with sudo once to set up corten group for passwordless mount.");
+    }
 
     if !is_server_running() {
-        println!("Starting 9P server on port {}...", NINEP_PORT);
         start_ninep_server_bg();
     } else {
         println!("9P server already running.");
     }
+}
+
+fn setup_corten_group() -> std::io::Result<()> {
+    let sudo_user = std::env::var("SUDO_USER").map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "SUDO_USER not set"))?;
+    
+    std::process::Command::new("groupadd")
+        .arg("-f")
+        .arg("corten")
+        .output()?;
+    
+    std::process::Command::new("gpasswd")
+        .arg("-a")
+        .arg(&sudo_user)
+        .arg("corten")
+        .output()?;
+    
+    let sudoers_content = format!("%corten ALL=(ALL) NOPASSWD: {}\n", std::env::current_exe().unwrap().to_string_lossy());
+    std::fs::write("/etc/sudoers.d/corten", &sudoers_content)?;
+    
+    println!("Added {} to corten group. Log out and back in for group changes to take effect.", sudo_user);
+    Ok(())
 }
 
 pub fn start_ninep_server_bg() {
