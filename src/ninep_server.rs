@@ -150,7 +150,7 @@ impl Filesystem for NinepServer {
         _aname: &str,
         _n_uname: u32,
     ) -> Result<FCall> {
-        *fid.lock().unwrap() = PathBuf::from("/");
+        *fid.aux.lock().unwrap() = PathBuf::from("/");
         Ok(FCall::RAttach { qid: ROOT_QID })
     }
 
@@ -160,7 +160,7 @@ impl Filesystem for NinepServer {
         newfid: &FId<Self::FId>,
         wnames: &[String],
     ) -> Result<FCall> {
-        let mut path = fid.lock().unwrap().clone();
+        let mut path = fid.aux.lock().unwrap().clone();
 
         for name in wnames {
             match name.as_str() {
@@ -176,12 +176,12 @@ impl Filesystem for NinepServer {
             }
         }
 
-        *newfid.lock().unwrap() = path;
+        *newfid.aux.lock().unwrap() = path;
         Ok(FCall::RWalk { wqids: vec![ROOT_QID] })
     }
 
     async fn rclunk(&self, fid: &FId<Self::FId>) -> Result<FCall> {
-        *fid.lock().unwrap() = PathBuf::new();
+        *fid.aux.lock().unwrap() = PathBuf::new();
         Ok(FCall::RClunk)
     }
 
@@ -190,7 +190,7 @@ impl Filesystem for NinepServer {
     }
 
     async fn rgetattr(&self, fid: &FId<Self::FId>, _req_mask: GetAttrMask) -> Result<FCall> {
-        let path = fid.lock().unwrap().clone();
+        let path = fid.aux.lock().unwrap().clone();
         let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
 
         let qid = if is_dir {
@@ -243,7 +243,7 @@ impl Filesystem for NinepServer {
     }
 
     async fn rread(&self, fid: &FId<Self::FId>, offset: u64, count: u32) -> Result<FCall> {
-        let path = fid.lock().unwrap().clone();
+        let path = fid.aux.lock().unwrap().clone();
 
         if path == PathBuf::from("/") {
             return Ok(FCall::RRead { data: Data(vec![]) });
@@ -283,7 +283,7 @@ impl Filesystem for NinepServer {
     }
 
     async fn rreaddir(&self, fid: &FId<Self::FId>, offset: u64, _count: u32) -> Result<FCall> {
-        let path = fid.lock().unwrap().clone();
+        let path = fid.aux.lock().unwrap().clone();
 
         let entries = if path == PathBuf::from("/") {
             self.list_root_entries()
