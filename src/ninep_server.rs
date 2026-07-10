@@ -16,18 +16,7 @@ const ROOT_QID: QId = QId {
 
 const NINEP_PORT: u16 = 564;
 
-#[derive(Clone)]
-pub struct NinepFid {
-    pub path: Arc<Mutex<PathBuf>>,
-}
-
-impl Default for NinepFid {
-    fn default() -> Self {
-        Self {
-            path: Arc::new(Mutex::new(PathBuf::new())),
-        }
-    }
-}
+pub type NinepFid = Arc<Mutex<PathBuf>>;
 
 #[derive(Clone)]
 pub struct NinepServer;
@@ -161,8 +150,7 @@ impl Filesystem for NinepServer {
         _aname: &str,
         _n_uname: u32,
     ) -> Result<FCall> {
-        let path = Arc::new(Mutex::new(PathBuf::from("/")));
-        fid.aux = NinepFid { path };
+        *fid.lock().unwrap() = PathBuf::from("/");
         Ok(FCall::RAttach { qid: ROOT_QID })
     }
 
@@ -172,27 +160,28 @@ impl Filesystem for NinepServer {
         newfid: &FId<Self::FId>,
         wnames: &[String],
     ) -> Result<FCall> {
-        let path = (*fid.aux.path.lock().unwrap()).clone();
+        let mut path = fid.lock().unwrap().clone();
 
         for name in wnames {
             match name.as_str() {
                 "." => continue,
                 ".." => {
                     if path != PathBuf::from("/") {
-                        *newfid.aux.path.lock().unwrap() = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                        path.pop();
                     }
                 }
                 _ => {
-                    *newfid.aux.path.lock().unwrap() = path.join(name);
+                    path = path.join(name);
                 }
             }
         }
 
+        *newfid.lock().unwrap() = path;
         Ok(FCall::RWalk { wqids: vec![ROOT_QID] })
     }
 
     async fn rclunk(&self, fid: &FId<Self::FId>) -> Result<FCall> {
-        *fid.aux.path.lock().unwrap() = PathBuf::new();
+        *fid.lock().unwrap() = PathBuf::new();
         Ok(FCall::RClunk)
     }
 
@@ -201,8 +190,8 @@ impl Filesystem for NinepServer {
     }
 
     async fn rgetattr(&self, fid: &FId<Self::FId>, _req_mask: GetAttrMask) -> Result<FCall> {
-        let path = &*fid.aux.path.lock().unwrap();
-        let is_dir = path == &PathBuf::from("/") || path.to_string_lossy().contains("/");
+        let path = fid.lock().unwrap().clone();
+        let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
 
         let qid = if is_dir {
             ROOT_QID
@@ -235,7 +224,7 @@ impl Filesystem for NinepServer {
         })
     }
 
-    async fn rlopen(&self, fid: &FId<Self::FId>, _flags: u32) -> Result<FCall> {
+    async fn rlopen(&self, _fid: &FId<Self::FId>, _flags: u32) -> Result<FCall> {
         Ok(FCall::RlOpen {
             qid: ROOT_QID,
             iounit: 65536,
@@ -254,9 +243,9 @@ impl Filesystem for NinepServer {
     }
 
     async fn rread(&self, fid: &FId<Self::FId>, offset: u64, count: u32) -> Result<FCall> {
-        let path = &*fid.aux.path.lock().unwrap();
+        let path = fid.lock().unwrap().clone();
 
-        if path == &PathBuf::from("/") {
+        if path == PathBuf::from("/") {
             return Ok(FCall::RRead { data: Data(vec![]) });
         }
 
@@ -294,9 +283,9 @@ impl Filesystem for NinepServer {
     }
 
     async fn rreaddir(&self, fid: &FId<Self::FId>, offset: u64, _count: u32) -> Result<FCall> {
-        let path = &*fid.aux.path.lock().unwrap();
+        let path = fid.lock().unwrap().clone();
 
-        let entries = if path == &PathBuf::from("/") {
+        let entries = if path == PathBuf::from("/") {
             self.list_root_entries()
         } else {
             let tag_name = path.file_name()
@@ -354,7 +343,7 @@ impl Filesystem for NinepServer {
     }
 }
 
-pub async fn start_server(port: u16) -> Result<(), String> {
+pub async fn start_server(port: u16) -> Result<(), Error> {
     let server = NinepServer::new();
     let listen_addr = format!("tcp!0.0.0.0!{}", port);
 
@@ -363,9 +352,9 @@ pub async fn start_server(port: u16) -> Result<(), String> {
 
     rs9p::srv::srv_async(server, &listen_addr)
         .await
-        .map_err(|e| format!("9P server error: {}", e))
+        .map_err(|e| e)
 }
 
-pub async fn run_server() -> Result<(), String> {
+pub async fn run_server() -> Result<(), Error> {
     start_server(NINEP_PORT).await
 }
