@@ -60,13 +60,13 @@ jobs:
         if: success()
         run: |
           echo "Verify passed"
-          .forgejo/scripts/report-to-opencode.sh "VERIFY_SUCCESS" "${{ github.sha }}" "" ""
+          .forgejo/scripts/report-to-opencode.sh "VERIFY_SUCCESS" "${{ github.sha }}" "" "" ""
 
       - name: Report failure
         if: failure()
         run: |
           echo "Verify failed"
-          .forgejo/scripts/report-to-opencode.sh "VERIFY_FAILURE" "${{ github.sha }}" "$(cat /tmp/build.log)" "$(cat /tmp/test.log)"
+          .forgejo/scripts/report-to-opencode.sh "VERIFY_FAILURE" "${{ github.sha }}" "" "" ""
 
   orchestrate:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -266,7 +266,7 @@ jobs:
           echo "=== Release failed at step: $GITHUB_STEP_NAME ==="
           echo "Push log:"
           cat /tmp/push.log 2>/dev/null || echo "No push.log"
-          .forgejo/scripts/report-to-opencode.sh "ORCH_FAILURE" "${{ github.sha }}" "$(cat /tmp/build.log 2>/dev/null || echo '')" "$(cat /tmp/test.log 2>/dev/null || echo '')" "$(cat /tmp/push.log 2>/dev/null || echo '')"
+          .forgejo/scripts/report-to-opencode.sh "ORCH_FAILURE" "${{ github.sha }}" "" "" ""
 
   handle-issue:
     if: github.event_name == 'issues'
