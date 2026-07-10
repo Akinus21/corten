@@ -440,7 +440,6 @@ pub async fn start_server(port: u16) -> std::result::Result<(), String> {
     let listen_addr = format!("tcp!0.0.0.0!{}", port);
 
     eprintln!("Starting 9P server on port {}...", port);
-    eprintln!("Mount with: mount -t 9p -o trans=tcp,port={},version=9p2000.L 127.0.0.1 /mnt/corten", port);
 
     rs9p::srv::srv_async(server, &listen_addr)
         .await

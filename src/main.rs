@@ -25,8 +25,8 @@ fn main() {
             println!("  init         Initialize the corten database");
             println!("  tags         List all tags");
             println!("  mount        Mount the tagged filesystem via 9P");
-            println!("               Usage: corten mount [port] (default: 564)");
-            println!("               Then mount with: mount -t 9p -o trans=tcp,port=564,version=9p2000.L 127.0.0.1 /mnt/corten");
+            println!("               Usage: corten mount [mountpoint] (default: ~/Corten)");
+            println!("               Note: requires sudo (superuser) for mount");
             println!("  daemon       Start the daemon (filewatcher, AI recommendations)");
             println!("  suggest      Prompt corten for label suggestions");
             println!("               Usage: corten suggest [path]");
@@ -54,11 +54,20 @@ fn main() {
         "mount" => {
             #[cfg(feature = "ninep")]
             {
-                let mountpoint = args.get(2).map(|s| s.as_str()).unwrap_or("/mnt/corten");
+                let mountpoint_arg = args.get(2).map(|s| s.as_str()).unwrap_or("~/Corten");
+                let mountpoint = if mountpoint_arg.starts_with("~/") {
+                    if let Some(home) = dirs::home_dir() {
+                        home.join(&mountpoint_arg[2..]).to_string_lossy().to_string()
+                    } else {
+                        mountpoint_arg.to_string()
+                    }
+                } else {
+                    mountpoint_arg.to_string()
+                };
 
-                if !std::path::Path::new(mountpoint).exists() {
+                if !std::path::Path::new(&mountpoint).exists() {
                     eprintln!("Mount point '{}' does not exist. Creating...", mountpoint);
-                    if let Err(e) = std::fs::create_dir_all(mountpoint) {
+                    if let Err(e) = std::fs::create_dir_all(&mountpoint) {
                         eprintln!("Error creating mount point: {}", e);
                         std::process::exit(1);
                     }
@@ -78,7 +87,7 @@ fn main() {
                         "-t", "9p",
                         "-o", &format!("trans=tcp,port={},version=9p2000.L", port),
                         "127.0.0.1",
-                        mountpoint,
+                        &mountpoint,
                     ])
                     .output();
 
@@ -94,7 +103,7 @@ fn main() {
                     }
                     Err(e) => {
                         eprintln!("Failed to run mount command: {}", e);
-                        eprintln!("Try running manually: mount -t 9p -o trans=tcp,port={},version=9p2000.L 127.0.0.1 {}", port, mountpoint);
+                        eprintln!("Try running manually: sudo mount -t 9p -o trans=tcp,port={},version=9p2000.L 127.0.0.1 {}", port, mountpoint);
                         std::process::exit(1);
                     }
                 }
