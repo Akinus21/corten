@@ -32,13 +32,13 @@ impl NinepServer {
         entries.push(DirEntry {
             qid: ROOT_QID,
             offset: 1,
-            typ: 1,
+            typ: 4,
             name: ".".to_string(),
         });
         entries.push(DirEntry {
             qid: ROOT_QID,
             offset: 2,
-            typ: 1,
+            typ: 4,
             name: "..".to_string(),
         });
 
@@ -53,7 +53,7 @@ impl NinepServer {
                                 path: 100 + (*id as u64),
                             },
                             offset: (i + 3) as u64,
-                            typ: 1,
+                            typ: 4,
                             name: tag_name.clone(),
                         });
                     }
@@ -68,13 +68,13 @@ impl NinepServer {
         entries.push(DirEntry {
             qid: ROOT_QID,
             offset: 1,
-            typ: 1,
+            typ: 4,
             name: ".".to_string(),
         });
         entries.push(DirEntry {
             qid: ROOT_QID,
             offset: 2,
-            typ: 1,
+            typ: 4,
             name: "..".to_string(),
         });
 
@@ -93,7 +93,7 @@ impl NinepServer {
                                 path: 0,
                             },
                             offset: (entries.len() + 1) as u64,
-                            typ: 2,
+                            typ: 8,
                             name: file_name,
                         });
                     }
@@ -111,7 +111,7 @@ impl NinepServer {
                                 path: 100 + (child_id as u64),
                             },
                             offset: (entries.len() + 1) as u64,
-                            typ: 1,
+                            typ: 4,
                             name: child_short_name.to_string(),
                         });
                     }
