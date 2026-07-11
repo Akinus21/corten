@@ -4,6 +4,16 @@
 
 Corten is a **file tagging system** written in Rust. It lets you organize files using arbitrary labels (tags), search files by tag expressions, and provides multiple interfaces to interact with tagged files.
 
+## Search Before Coding
+
+**IMPORTANT**: When working with external libraries or unfamiliar APIs, use web search to find documentation and correct usage patterns. Don't guess or randomly try parameters - research the correct approach first.
+
+### Quick Search Tips
+- Check crates.io / docs.rs for Rust library API documentation
+- Check GitHub READMEs for correct usage examples
+- Search for error messages to find common issues
+- When using a new library, search for "example" or "tutorial" in the docs
+
 ## Core Components (in priority order)
 
 1. **CLI** - Tag files, list tags, query files by boolean tag expressions (AND, OR, NOT)
