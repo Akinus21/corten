@@ -22,6 +22,10 @@ pub fn is_server_running() -> bool {
         if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
             if let Ok(pid) = pid_str.trim().parse::<u32>() {
                 if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+                    use std::net::TcpListener;
+                    if TcpListener::bind(("127.0.0.1", NINEP_PORT)).is_ok() {
+                        return false;
+                    }
                     return true;
                 }
             }
@@ -30,7 +34,6 @@ pub fn is_server_running() -> bool {
         use std::net::TcpListener;
         if TcpListener::bind(("127.0.0.1", NINEP_PORT)).is_err() {
             kill_process_on_port(NINEP_PORT);
-            return true;
         }
     }
     
