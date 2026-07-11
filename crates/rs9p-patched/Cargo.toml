@@ -13,7 +13,7 @@ categories = ["filesystem"]
 [dependencies]
 async-trait = "0.1"
 futures = "0.3"
-nix = "0.30"
+nix = { version = "0.30", features = ["fs"] }
 tokio = { version = "1", features = ["full"] }
 enum_primitive = "0.1.1"
 bytes = "1.10.1"
