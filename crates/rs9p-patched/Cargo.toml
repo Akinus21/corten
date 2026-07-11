@@ -2,20 +2,19 @@
 name = "rs9p"
 description = "Filesystems library using 9P2000.L protocol, an extended variant of 9P from Plan 9"
 documentation = "https://docs.rs/rs9p"
-version.workspace = true
-edition.workspace = true
-authors.workspace = true
-repository.workspace = true
-license-file.workspace = true
-readme.workspace = true
-keywords.workspace = true
-categories.workspace = true
+version = "0.13.0"
+edition = "2021"
+authors = ["The rs9p Authors"]
+repository = "https://github.com/rs9p/rs9p"
+license = "MIT"
+keywords = ["9p", "filesystem", "plan9"]
+categories = ["filesystem"]
 
 [dependencies]
-async-trait.workspace = true
-futures.workspace = true
-nix.workspace = true
-tokio.workspace = true
+async-trait = "0.1"
+futures = "0.3"
+nix = "0.30"
+tokio = { version = "1", features = ["full"] }
 enum_primitive = "0.1.1"
 bytes = "1.10.1"
 tokio-stream = "0.1.17"
