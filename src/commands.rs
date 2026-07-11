@@ -7,7 +7,7 @@ use crate::ninep_server;
 pub const NINEP_PORT: u16 = 9564;
 
 fn is_root() -> bool {
-    unsafe { libc::geteuid() } == 0
+    unsafe { libc::geteuid() == 0 }
 }
 
 fn get_pid_file() -> std::path::PathBuf {
@@ -72,7 +72,7 @@ fn cleanup_pid_file() {
 }
 
 pub fn cmd_init() {
-    let is_root = unsafe { libc::geteuid() } == 0;
+    let is_root = unsafe { libc::geteuid() == 0 };
     
     match db::init_db() {
         Ok(conn) => {
