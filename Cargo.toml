@@ -40,7 +40,9 @@ toml = "0.8"
 [dependencies.rs9p]
 version = "0.13"
 optional = true
-path = "crates/rs9p-patched"
+
+[patch.crates-io]
+rs9p = { path = "crates/rs9p-patched" }
 
 async-trait = "0.1"
 
