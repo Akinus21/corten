@@ -93,7 +93,12 @@ fn main() {
 
                 if !commands::is_server_running() {
                     commands::start_ninep_server_bg();
-                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    for _ in 0..10 {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        if std::net::TcpListener::bind(("127.0.0.1", commands::NINEP_PORT)).is_err() {
+                            break;
+                        }
+                    }
                 } else {
                     println!("9P server already running.");
                 }
