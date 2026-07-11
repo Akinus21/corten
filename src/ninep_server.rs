@@ -437,7 +437,8 @@ impl Filesystem for NinepServer {
 
 pub async fn start_server(port: u16) -> std::result::Result<(), String> {
     let server = NinepServer::new();
-    let listen_addr = format!("tcp!127.0.0.1!{}", port);
+    let listen_addr = format!("tcp!0.0.0.0!{}", port);
+    eprintln!("9P server binding to {}", listen_addr);
 
     rs9p::srv::srv_async(server, &listen_addr)
         .await
