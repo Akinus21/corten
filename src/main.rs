@@ -56,6 +56,24 @@ fn main() {
         "mount" => {
             #[cfg(feature = "ninep")]
             {
+                let is_root = unsafe { libc::geteuid() } == 0;
+                
+                if !is_root {
+                    let exe = std::env::current_exe().unwrap();
+                    let result = std::process::Command::new("sudo")
+                        .arg(&exe)
+                        .args(&["mount"])
+                        .args(env::args().skip(2))
+                        .spawn();
+                    
+                    if let Ok(mut child) = result {
+                        std::process::exit(child.wait().map(|s| s.code().unwrap_or(1)).unwrap_or(1));
+                    } else {
+                        eprintln!("Failed to run sudo corten mount");
+                        std::process::exit(1);
+                    }
+                }
+                
                 let cfg = ai::config::load_mount_config();
                 let mountpoint_arg = args.get(2).map(|s| s.as_str()).unwrap_or(&cfg.mount_point);
                 let home = ai::config::get_real_home_dir();
@@ -116,6 +134,24 @@ fn main() {
         "unmount" => {
             #[cfg(feature = "ninep")]
             {
+                let is_root = unsafe { libc::geteuid() } == 0;
+                
+                if !is_root {
+                    let exe = std::env::current_exe().unwrap();
+                    let result = std::process::Command::new("sudo")
+                        .arg(&exe)
+                        .args(&["unmount"])
+                        .args(env::args().skip(2))
+                        .spawn();
+                    
+                    if let Ok(mut child) = result {
+                        std::process::exit(child.wait().map(|s| s.code().unwrap_or(1)).unwrap_or(1));
+                    } else {
+                        eprintln!("Failed to run sudo corten unmount");
+                        std::process::exit(1);
+                    }
+                }
+                
                 let cfg = ai::config::load_mount_config();
                 let mountpoint_arg = args.get(2).map(|s| s.as_str()).unwrap_or(&cfg.mount_point);
                 let home = ai::config::get_real_home_dir();
