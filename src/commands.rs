@@ -12,18 +12,23 @@ fn get_pid_file() -> std::path::PathBuf {
 
 pub fn is_server_running() -> bool {
     let pid_file = get_pid_file();
-    if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
-        if let Ok(pid) = pid_str.trim().parse::<u32>() {
-            #[cfg(unix)]
-            {
-                return unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-            }
-            #[cfg(not(unix))]
-            {
-                return true;
+    
+    #[cfg(unix)]
+    {
+        if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
+            if let Ok(pid) = pid_str.trim().parse::<u32>() {
+                if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+                    return true;
+                }
             }
         }
+        
+        use std::net::TcpListener;
+        if TcpListener::bind(("127.0.0.1", NINEP_PORT)).is_err() {
+            return true;
+        }
     }
+    
     false
 }
 
@@ -125,16 +130,26 @@ pub fn start_ninep_server_bg() {
 
     match child {
         Ok(c) => {
-            if let Err(e) = write_pid_file() {
+            let pid = c.id();
+            if let Err(e) = write_pid_file_with_pid(pid) {
                 eprintln!("Warning: could not write PID file: {}", e);
             }
-            println!("9P server started with PID {}.", c.id());
+            println!("9P server started with PID {}.", pid);
         }
         Err(e) => {
             eprintln!("Failed to start 9P server: {}", e);
             std::process::exit(1);
         }
     }
+}
+
+fn write_pid_file_with_pid(pid: u32) -> std::io::Result<()> {
+    let pid_file = get_pid_file();
+    if let Some(parent) = pid_file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&pid_file, pid.to_string())
+}
 }
 
 #[cfg(feature = "ninep")]
