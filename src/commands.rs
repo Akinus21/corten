@@ -150,7 +150,6 @@ fn write_pid_file_with_pid(pid: u32) -> std::io::Result<()> {
     }
     std::fs::write(&pid_file, pid.to_string())
 }
-}
 
 #[cfg(feature = "ninep")]
 pub fn ninep_server_main() {
