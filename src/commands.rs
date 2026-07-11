@@ -6,6 +6,10 @@ use crate::ninep_server;
 
 pub const NINEP_PORT: u16 = 9564;
 
+fn is_root() -> bool {
+    unsafe { libc::geteuid() } == 0
+}
+
 fn get_pid_file() -> std::path::PathBuf {
     db::get_db_path().parent().unwrap_or(&std::path::PathBuf::from(".")).join("corten.pid")
 }
@@ -134,10 +138,28 @@ fn setup_corten_group() -> std::io::Result<()> {
     Ok(())
 }
 
+fn update_sudoers(exe: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all("/etc/sudoers.d")?;
+    let sudoers_content = format!("%corten ALL=(ALL) NOPASSWD: {}\n", exe.to_string_lossy());
+    std::fs::write("/etc/sudoers.d/corten", &sudoers_content)?;
+    std::process::Command::new("chmod")
+        .arg("0440")
+        .arg("/etc/sudoers.d/corten")
+        .output()?;
+    Ok(())
+}
+
 pub fn start_ninep_server_bg() {
     cleanup_pid_file();
     
     let exe = std::env::current_exe().unwrap();
+    
+    if is_root() {
+        if let Err(e) = update_sudoers(&exe) {
+            eprintln!("Warning: could not update sudoers: {}", e);
+        }
+    }
+    
     let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
         std::process::Command::new("sudo")
             .arg("-u")
