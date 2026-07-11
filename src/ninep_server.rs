@@ -15,7 +15,7 @@ const ROOT_QID: QId = QId {
     path: 1,
 };
 
-const NINEP_PORT: u16 = 564;
+use crate::commands::NINEP_PORT;
 
 pub type NinepFid = Arc<Mutex<PathBuf>>;
 
