@@ -25,12 +25,35 @@ pub fn is_server_running() -> bool {
         
         use std::net::TcpListener;
         if TcpListener::bind(("127.0.0.1", NINEP_PORT)).is_err() {
+            kill_process_on_port(NINEP_PORT);
             return true;
         }
     }
     
     false
 }
+
+#[cfg(unix)]
+fn kill_process_on_port(port: u16) {
+    use std::process::Command;
+    let output = Command::new("lsof")
+        .args(["-t", "-i", &format!(":{}", port)])
+        .output();
+    
+    if let Ok(out) = output {
+        let pid_str = String::from_utf8_lossy(&out.stdout);
+        for pid in pid_str.trim().split('\n') {
+            if let Ok(pid) = pid.trim().parse::<i32>() {
+                if pid > 0 {
+                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_process_on_port(_port: u16) {}
 
 fn write_pid_file() -> std::io::Result<()> {
     let pid_file = get_pid_file();
