@@ -254,7 +254,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "corten"
-version = "0.0.82"
+version = "0.0.83"
 dependencies = [
  "anyhow",
  "axum",
@@ -1452,8 +1452,6 @@ dependencies = [
 [[package]]
 name = "rs9p"
 version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3c0f0c59efe2b13eb2644b2b95c43d6a0bebeb09becd05fa844bd2ee1add7b6"
 dependencies = [
  "async-trait",
  "bitflags 2.13.0",
