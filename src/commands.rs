@@ -163,6 +163,8 @@ pub fn start_ninep_server_bg() {
         }
     }
     
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    
     let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
         std::process::Command::new("sudo")
             .arg("-u")
