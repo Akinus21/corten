@@ -27,6 +27,8 @@ fn main() {
             println!("  mount        Mount the tagged filesystem via 9P");
             println!("               Usage: corten mount [mountpoint] (default: ~/Corten)");
             println!("               Note: requires sudo (superuser) for mount");
+            println!("  unmount      Unmount the corten filesystem");
+            println!("               Usage: corten unmount [mountpoint] (default: ~/Corten)");
             println!("  daemon       Start the daemon (filewatcher, AI recommendations)");
             println!("  suggest      Prompt corten for label suggestions");
             println!("               Usage: corten suggest [path]");
@@ -108,6 +110,44 @@ fn main() {
             #[cfg(not(feature = "ninep"))]
             {
                 eprintln!("9P support not enabled. Rebuild with --features ninep to enable mount.");
+                std::process::exit(1);
+            }
+        }
+        "unmount" => {
+            #[cfg(feature = "ninep")]
+            {
+                let cfg = ai::config::load_mount_config();
+                let mountpoint_arg = args.get(2).map(|s| s.as_str()).unwrap_or(&cfg.mount_point);
+                let home = ai::config::get_real_home_dir();
+                let mountpoint = if mountpoint_arg.starts_with("~/") {
+                    home.join(&mountpoint_arg[2..]).to_string_lossy().to_string()
+                } else {
+                    mountpoint_arg.to_string()
+                };
+                
+                let output = std::process::Command::new("umount")
+                    .arg(&mountpoint)
+                    .output();
+
+                match output {
+                    Ok(out) => {
+                        if out.status.success() {
+                            println!("Unmounted corten from {}", mountpoint);
+                        } else {
+                            let stderr = String::from_utf8_lossy(&out.stderr);
+                            eprintln!("Unmount failed: {}", stderr);
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Failed to run umount command: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+            #[cfg(not(feature = "ninep"))]
+            {
+                eprintln!("9P support not enabled.");
                 std::process::exit(1);
             }
         }

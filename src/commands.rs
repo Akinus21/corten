@@ -4,7 +4,7 @@ use std::path::Path;
 #[cfg(feature = "ninep")]
 use crate::ninep_server;
 
-pub const NINEP_PORT: u16 = 564;
+pub const NINEP_PORT: u16 = 9564;
 
 fn get_pid_file() -> std::path::PathBuf {
     db::get_db_path().parent().unwrap_or(&std::path::PathBuf::from(".")).join("corten.pid")
@@ -96,7 +96,13 @@ fn setup_corten_group() -> std::io::Result<()> {
         .arg("/etc/sudoers.d/corten")
         .output()?;
     
+    std::process::Command::new("setcap")
+        .arg("cap_net_bind_service=+ep")
+        .arg(&exe)
+        .output()?;
+    
     println!("Added {} to corten group. Log out and back in for group changes to take effect.", sudo_user);
+    println!("Set up capabilities for privileged port binding.");
     Ok(())
 }
 
