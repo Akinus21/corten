@@ -780,10 +780,15 @@ where
                 {
                     let mut framedwrite_locked = framedwrite.lock().await;
                     if let Err(e) = framedwrite_locked.send(frozen).await {
-                        error!("Failed to send response for tag {}: {:?}", msg.tag, e);
+                        eprintln!("rs9p: failed to send response for tag {}: {:?}", msg.tag, e);
+                        return;
+                    }
+                    if let Err(e) = framedwrite_locked.flush().await {
+                        eprintln!("rs9p: failed to flush response for tag {}: {:?}", msg.tag, e);
                         return;
                     }
                 }
+                eprintln!("rs9p: response sent successfully for tag {:?}", msg.tag);
                 debug!("\t→ {:?}", response);
             }
         });
