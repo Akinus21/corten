@@ -222,43 +222,34 @@ impl Filesystem for NinepServer {
                         });
                     }
                     _ => {
-                        if name == ".Trash" {
-                            path = path.join(".Trash");
-                            wqids.push(QId {
-                                typ: QIdType::DIR,
-                                version: 1,
-                                path: 0xFFFFFFFFFFFFFFFF,
-                            });
-                        } else {
-                            let child_path = path.join(name);
-                            let tag_name = child_path.file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_default();
+                        let child_path = path.join(name);
+                        let tag_name = child_path.file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
 
-                            if let Ok(conn) = db::init_db() {
-                                if let Ok(tags) = db::get_all_tags(&conn) {
-                                    let mut found = false;
-                                    for (id, tag, _) in tags.iter() {
-                                        if tag == &tag_name {
-                                            path = child_path;
-                                            wqids.push(QId {
-                                                typ: QIdType::DIR,
-                                                version: 1,
-                                                path: 100 + (*id as u64),
-                                            });
-                                            found = true;
-                                            break;
-                                        }
+                        if let Ok(conn) = db::init_db() {
+                            if let Ok(tags) = db::get_all_tags(&conn) {
+                                let mut found = false;
+                                for (id, tag, _) in tags.iter() {
+                                    if tag == &tag_name {
+                                        path = child_path;
+                                        wqids.push(QId {
+                                            typ: QIdType::DIR,
+                                            version: 1,
+                                            path: 100 + (*id as u64),
+                                        });
+                                        found = true;
+                                        break;
                                     }
-                                    if !found {
-                                        return Err(Error::No(ENOENT));
-                                    }
-                                } else {
+                                }
+                                if !found {
                                     return Err(Error::No(ENOENT));
                                 }
                             } else {
                                 return Err(Error::No(ENOENT));
                             }
+                        } else {
+                            return Err(Error::No(ENOENT));
                         }
                     }
                 }
