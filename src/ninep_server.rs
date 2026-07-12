@@ -266,16 +266,18 @@ impl Filesystem for NinepServer {
                     let tag_name = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
+                    let mut result = 1u64;
                     if let Ok(conn) = db::init_db() {
                         if let Ok(tags) = db::get_all_tags(&conn) {
                             for (id, name, _) in tags.iter() {
                                 if name == &tag_name {
-                                    break 100 + (*id as u64);
+                                    result = 100 + (*id as u64);
+                                    break;
                                 }
                             }
                         }
                     }
-                    1u64
+                    result
                 }
             } else {
                 0u64
