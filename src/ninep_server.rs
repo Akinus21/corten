@@ -258,20 +258,26 @@ impl Filesystem for NinepServer {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
             let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
-            let qid = if is_dir {
-                ROOT_QID
+            
+            let (qid, nlink) = if is_dir {
+                let entries = Self::list_root_entries_sync();
+                (ROOT_QID, entries.len() as u64)
             } else {
-                QId {
-                    typ: QIdType::FILE,
-                    version: 1,
-                    path: 0,
-                }
+                (
+                    QId {
+                        typ: QIdType::FILE,
+                        version: 1,
+                        path: 0,
+                    },
+                    1u64,
+                )
             };
+            
             let stat = Stat {
                 mode: if is_dir { 0o755 | 0o40000 } else { 0o644 | 0o100000 },
                 uid: 0,
                 gid: 0,
-                nlink: 1,
+                nlink,
                 rdev: 0,
                 size: 0,
                 blksize: 512,
