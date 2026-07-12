@@ -282,9 +282,9 @@ impl Filesystem for NinepServer {
                 size: 0,
                 blksize: 512,
                 blocks: 0,
-                atime: rs9p::fcall::Time { sec: 0, nsec: 0 },
-                mtime: rs9p::fcall::Time { sec: 0, nsec: 0 },
-                ctime: rs9p::fcall::Time { sec: 0, nsec: 0 },
+                atime: rs9p::fcall::Time { sec: 1, nsec: 0 },
+                mtime: rs9p::fcall::Time { sec: 1, nsec: 0 },
+                ctime: rs9p::fcall::Time { sec: 1, nsec: 0 },
             };
             Ok(FCall::RGetAttr {
                 valid: GetAttrMask::all(),
