@@ -200,55 +200,63 @@ impl Filesystem for NinepServer {
         let wnames = wnames.to_vec();
         Box::pin(async move {
             let mut path = path;
+            let mut wqids = Vec::new();
+            
             for name in &wnames {
                 match name.as_str() {
-                    "." => continue,
+                    "." => {
+                        wqids.push(if path == PathBuf::from("/") {
+                            ROOT_QID
+                        } else {
+                            QId { typ: QIdType::DIR, version: 1, path: 1 }
+                        });
+                    }
                     ".." => {
                         if path != PathBuf::from("/") {
                             path.pop();
                         }
+                        wqids.push(if path == PathBuf::from("/") {
+                            ROOT_QID
+                        } else {
+                            QId { typ: QIdType::DIR, version: 1, path: 1 }
+                        });
                     }
                     _ => {
-                        path = path.join(name);
+                        let child_path = path.join(name);
+                        let tag_name = child_path.file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        
+                        if let Ok(conn) = db::init_db() {
+                            if let Ok(tags) = db::get_all_tags(&conn) {
+                                let mut found = false;
+                                for (id, tag, _) in tags.iter() {
+                                    if tag == &tag_name {
+                                        path = child_path;
+                                        wqids.push(QId {
+                                            typ: QIdType::DIR,
+                                            version: 1,
+                                            path: 100 + (*id as u64),
+                                        });
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                                if !found {
+                                    return Err(Error::No(ENOENT));
+                                }
+                            } else {
+                                return Err(Error::No(ENOENT));
+                            }
+                        } else {
+                            return Err(Error::No(ENOENT));
+                        }
                     }
                 }
             }
-            *newfid.aux.lock().unwrap() = path.clone();
             
-            let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
-            let qid = if is_dir {
-                if path == PathBuf::from("/") {
-                    ROOT_QID
-                } else {
-                    let tag_name = path.file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    let mut result = ROOT_QID;
-                    if let Ok(conn) = db::init_db() {
-                        if let Ok(tags) = db::get_all_tags(&conn) {
-                            for (id, name, _) in tags.iter() {
-                                if name == &tag_name {
-                                    result = QId {
-                                        typ: QIdType::DIR,
-                                        version: 1,
-                                        path: 100 + (*id as u64),
-                                    };
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    result
-                }
-            } else {
-                QId {
-                    typ: QIdType::FILE,
-                    version: 1,
-                    path: 0,
-                }
-            };
-            
-            Ok(FCall::RWalk { wqids: vec![qid] })
+            *newfid.aux.lock().unwrap() = path;
+            Ok(FCall::RWalk { wqids })
         })
     }
 
