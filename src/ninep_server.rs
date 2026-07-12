@@ -414,7 +414,7 @@ impl Filesystem for NinepServer {
                 if byte_offset >= offset {
                     dir_data.push(entry);
                 }
-                byte_offset += entry.size();
+                byte_offset += entry.size() as u64;
             }
             Ok(FCall::RReadDir {
                 data: dir_data,
