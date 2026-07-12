@@ -350,8 +350,8 @@ impl Filesystem for NinepServer {
             
             let stat = Stat {
                 mode: if is_dir { 0o755 | 0o40000 } else { 0o644 | 0o100000 },
-                uid: 0,
-                gid: 0,
+                uid: 65534,
+                gid: 65534,
                 nlink,
                 rdev: 0,
                 size,
