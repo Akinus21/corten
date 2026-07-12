@@ -213,8 +213,42 @@ impl Filesystem for NinepServer {
                     }
                 }
             }
-            *newfid.aux.lock().unwrap() = path;
-            Ok(FCall::RWalk { wqids: vec![ROOT_QID] })
+            *newfid.aux.lock().unwrap() = path.clone();
+            
+            let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
+            let qid = if is_dir {
+                if path == PathBuf::from("/") {
+                    ROOT_QID
+                } else {
+                    let tag_name = path.file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let mut result = ROOT_QID;
+                    if let Ok(conn) = db::init_db() {
+                        if let Ok(tags) = db::get_all_tags(&conn) {
+                            for (id, name, _) in tags.iter() {
+                                if name == &tag_name {
+                                    result = QId {
+                                        typ: QIdType::DIR,
+                                        version: 1,
+                                        path: 100 + (*id as u64),
+                                    };
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    result
+                }
+            } else {
+                QId {
+                    typ: QIdType::FILE,
+                    version: 1,
+                    path: 0,
+                }
+            };
+            
+            Ok(FCall::RWalk { wqids: vec![qid] })
         })
     }
 
@@ -303,14 +337,14 @@ impl Filesystem for NinepServer {
                 nlink,
                 rdev: 0,
                 size,
-                blksize: 512,
-                blocks: 0,
+                blksize: 4096,
+                blocks: if is_dir { 1 } else { 0 },
                 atime: rs9p::fcall::Time { sec: 1, nsec: 0 },
                 mtime: rs9p::fcall::Time { sec: 1, nsec: 0 },
                 ctime: rs9p::fcall::Time { sec: 1, nsec: 0 },
             };
             Ok(FCall::RGetAttr {
-                valid: GetAttrMask::all(),
+                valid: GetAttrMask::MODE.union(GetAttrMask::NLINK).union(GetAttrMask::UID).union(GetAttrMask::GID).union(GetAttrMask::RDEV).union(GetAttrMask::ATIME).union(GetAttrMask::MTIME).union(GetAttrMask::CTIME).union(GetAttrMask::INO).union(GetAttrMask::SIZE).union(GetAttrMask::BLOCKS),
                 qid,
                 stat,
             })
