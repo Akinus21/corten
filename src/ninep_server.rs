@@ -409,8 +409,12 @@ impl Filesystem for NinepServer {
         };
         Box::pin(async move {
             let mut dir_data = DirEntryData::new();
-            for entry in entries.iter().skip(offset as usize) {
-                dir_data.push(entry.clone());
+            let mut byte_offset = 0u64;
+            for entry in entries {
+                if byte_offset >= offset {
+                    dir_data.push(entry);
+                }
+                byte_offset += entry.size();
             }
             Ok(FCall::RReadDir {
                 data: dir_data,
