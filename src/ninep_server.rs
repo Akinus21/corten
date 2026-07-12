@@ -461,6 +461,7 @@ impl Filesystem for NinepServer {
         'life1: 'async_trait,
     {
         let path = fid.aux.lock().unwrap().clone();
+        eprintln!("rreaddir: path={:?}, offset={}, count={}", path, offset, _count);
         let entries = if path == PathBuf::from("/") {
             Self::list_root_entries_sync()
         } else {
@@ -470,6 +471,7 @@ impl Filesystem for NinepServer {
                 .unwrap_or_default();
             Self::list_tag_entries_sync(&tag_name)
         };
+        eprintln!("rreaddir: found {} entries", entries.len());
         Box::pin(async move {
             let mut dir_data = DirEntryData::new();
             let mut byte_offset = 0u64;
@@ -480,6 +482,7 @@ impl Filesystem for NinepServer {
                 }
                 byte_offset += entry_size;
             }
+            eprintln!("rreaddir: returning {} entries", dir_data.data().len());
             Ok(FCall::RReadDir {
                 data: dir_data,
             })
