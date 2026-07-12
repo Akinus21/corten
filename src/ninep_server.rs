@@ -361,6 +361,7 @@ impl Filesystem for NinepServer {
                 mtime: rs9p::fcall::Time { sec: 1, nsec: 0 },
                 ctime: rs9p::fcall::Time { sec: 1, nsec: 0 },
             };
+            eprintln!("rgetattr: path={:?}, qid={:?}, stat={:?}", path, qid, stat);
             Ok(FCall::RGetAttr {
                 valid: GetAttrMask::MODE.union(GetAttrMask::NLINK).union(GetAttrMask::UID).union(GetAttrMask::GID).union(GetAttrMask::RDEV).union(GetAttrMask::ATIME).union(GetAttrMask::MTIME).union(GetAttrMask::CTIME).union(GetAttrMask::INO).union(GetAttrMask::SIZE).union(GetAttrMask::BLOCKS),
                 qid,
