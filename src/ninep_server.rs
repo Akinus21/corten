@@ -222,6 +222,15 @@ impl Filesystem for NinepServer {
                         });
                     }
                     _ => {
+                        if name == ".Trash" {
+                            wqids.push(QId {
+                                typ: QIdType::DIR,
+                                version: 1,
+                                path: 0xFFFFFFFFFFFFFFFF,
+                            });
+                            continue;
+                        }
+                        
                         let child_path = path.join(name);
                         let tag_name = child_path.file_name()
                             .map(|n| n.to_string_lossy().to_string())
