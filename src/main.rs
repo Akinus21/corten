@@ -57,6 +57,21 @@ fn main() {
             #[cfg(feature = "ninep")]
             {
                 let is_root = unsafe { libc::geteuid() } == 0;
+                let foreground = args.get(2).map(|s| s.as_str()) == Some("--foreground");
+                
+                if foreground {
+                    if !is_root {
+                        eprintln!("--foreground requires root privileges");
+                        std::process::exit(1);
+                    }
+                    let rt = tokio::runtime::Runtime::new().unwrap();
+                    rt.block_on(async {
+                        ninep_server::run_server().await.unwrap_or_else(|e| {
+                            eprintln!("9P server error: {}", e);
+                        });
+                    });
+                    return;
+                }
                 
                 if !is_root {
                     let exe = std::env::current_exe().unwrap();
