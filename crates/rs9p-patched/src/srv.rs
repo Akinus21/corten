@@ -747,6 +747,7 @@ where
         let bytes = bytes?;
 
         let msg = serialize::read_msg(&mut bytes.reader())?;
+        eprintln!("rs9p: received message: {:?}", msg);
         debug!("\t← {:?}", msg);
 
         let fids = fsfids.clone();
