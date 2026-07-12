@@ -704,6 +704,8 @@ where
         fut.await?
     };
 
+    eprintln!("rs9p: dispatch returning {:?} for {:?}", response, MsgType::from(&msg.body));
+
     /* Drop the fid which the TClunk contains */
     if let TClunk { fid } = msg.body {
         let mut fids = fsfids.write().await;
@@ -754,6 +756,7 @@ where
         tokio::spawn(async move {
             let response_fcall = dispatch_once(&msg, fs, fids).await.unwrap_or_else(|e| {
                 error!("{:?}: Error: \"{}\": {:?}", MsgType::from(&msg.body), e, e);
+                eprintln!("rs9p: returning error for {:?}: {}", MsgType::from(&msg.body), e);
                 FCall::RlError {
                     ecode: e.errno() as u32,
                 }
@@ -768,10 +771,12 @@ where
                 let mut writer = bytes::BytesMut::with_capacity(4096).writer();
                 if let Err(e) = serialize::write_msg(&mut writer, &response) {
                     error!("Failed to serialize response for tag {}: {:?}", msg.tag, e);
+                    eprintln!("rs9p: failed to serialize response for tag {}: {:?}", msg.tag, e);
                     return;
                 }
 
                 let frozen = writer.into_inner().freeze();
+                eprintln!("rs9p: sending response for tag {:?}", msg.tag);
                 {
                     let mut framedwrite_locked = framedwrite.lock().await;
                     if let Err(e) = framedwrite_locked.send(frozen).await {
