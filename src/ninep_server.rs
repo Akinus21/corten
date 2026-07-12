@@ -222,44 +222,34 @@ impl Filesystem for NinepServer {
                         });
                     }
                     _ => {
-                        if name == ".Trash" {
-                            let child_path = path.join(".Trash");
-                            path = child_path;
-                            wqids.push(QId {
-                                typ: QIdType::DIR,
-                                version: 1,
-                                path: 0xFFFFFFFFFFFFFFFE,
-                            });
-                        } else {
-                            let child_path = path.join(name);
-                            let tag_name = child_path.file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_default();
+                        let child_path = path.join(name);
+                        let tag_name = child_path.file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
 
-                            if let Ok(conn) = db::init_db() {
-                                if let Ok(tags) = db::get_all_tags(&conn) {
-                                    let mut found = false;
-                                    for (id, tag, _) in tags.iter() {
-                                        if tag == &tag_name {
-                                            path = child_path;
-                                            wqids.push(QId {
-                                                typ: QIdType::DIR,
-                                                version: 1,
-                                                path: 100 + (*id as u64),
-                                            });
-                                            found = true;
-                                            break;
-                                        }
+                        if let Ok(conn) = db::init_db() {
+                            if let Ok(tags) = db::get_all_tags(&conn) {
+                                let mut found = false;
+                                for (id, tag, _) in tags.iter() {
+                                    if tag == &tag_name {
+                                        path = child_path;
+                                        wqids.push(QId {
+                                            typ: QIdType::DIR,
+                                            version: 1,
+                                            path: 100 + (*id as u64),
+                                        });
+                                        found = true;
+                                        break;
                                     }
-                                    if !found {
-                                        return Err(Error::No(ENOENT));
-                                    }
-                                } else {
+                                }
+                                if !found {
                                     return Err(Error::No(ENOENT));
                                 }
                             } else {
                                 return Err(Error::No(ENOENT));
                             }
+                        } else {
+                            return Err(Error::No(ENOENT));
                         }
                     }
                 }
@@ -494,13 +484,10 @@ impl Filesystem for NinepServer {
         eprintln!("rreaddir: found {} entries", entries.len());
         Box::pin(async move {
             let mut dir_data = DirEntryData::new();
-            let mut byte_offset = 0u64;
             for entry in entries {
-                let entry_size = entry.size() as u64;
-                if byte_offset >= offset {
+                if entry.offset > offset {
                     dir_data.push(entry);
                 }
-                byte_offset += entry_size;
             }
             eprintln!("rreaddir: returning {} entries", dir_data.data().len());
             Ok(FCall::RReadDir {
