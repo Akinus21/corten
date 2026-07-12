@@ -411,10 +411,11 @@ impl Filesystem for NinepServer {
             let mut dir_data = DirEntryData::new();
             let mut byte_offset = 0u64;
             for entry in entries {
+                let entry_size = entry.size() as u64;
                 if byte_offset >= offset {
                     dir_data.push(entry);
                 }
-                byte_offset += entry.size() as u64;
+                byte_offset += entry_size;
             }
             Ok(FCall::RReadDir {
                 data: dir_data,
