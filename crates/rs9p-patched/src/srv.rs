@@ -791,10 +791,13 @@ pub async fn srv_async_tcp<Fs>(filesystem: Fs, addr: &str) -> Result<()>
 where
     Fs: 'static + Filesystem + Send + Sync + Clone,
 {
+    eprintln!("rs9p: binding TCP listener to {}", addr);
     let listener = TcpListener::bind(addr).await?;
+    eprintln!("rs9p: TCP listener bound successfully");
 
     loop {
         let (stream, peer) = listener.accept().await?;
+        eprintln!("rs9p: accepted connection from {:?}", peer);
         debug!("accepted: {:?}", peer);
 
         let fs = filesystem.clone();
