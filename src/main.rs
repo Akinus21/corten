@@ -122,7 +122,7 @@ fn main() {
                 let output = std::process::Command::new("mount")
                     .args(&[
                         "-t", "9p",
-                        "-o", &format!("trans=tcp,port={},version=9p2000.L", port),
+                        "-o", &format!("trans=tcp,port={},version=9p2000.L,access=any", port),
                         "127.0.0.1",
                         &mountpoint,
                     ])
