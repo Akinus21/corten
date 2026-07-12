@@ -259,18 +259,39 @@ impl Filesystem for NinepServer {
         Box::pin(async move {
             let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
             
-            let (qid, nlink) = if is_dir {
-                let entries = Self::list_root_entries_sync();
-                (ROOT_QID, entries.len() as u64)
+            let path_value = if is_dir {
+                if path == PathBuf::from("/") {
+                    1u64
+                } else {
+                    let tag_name = path.file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    if let Ok(conn) = db::init_db() {
+                        if let Ok(tags) = db::get_all_tags(&conn) {
+                            for (id, name, _) in tags.iter() {
+                                if name == &tag_name {
+                                    break 100 + (*id as u64);
+                                }
+                            }
+                        }
+                    }
+                    1u64
+                }
             } else {
-                (
-                    QId {
-                        typ: QIdType::FILE,
-                        version: 1,
-                        path: 0,
-                    },
-                    1u64,
-                )
+                0u64
+            };
+            
+            let qid = QId {
+                typ: if is_dir { QIdType::DIR } else { QIdType::FILE },
+                version: 1,
+                path: path_value,
+            };
+            
+            let (nlink, size) = if is_dir {
+                let entries = Self::list_root_entries_sync();
+                (entries.len() as u64, 0u64)
+            } else {
+                (1u64, 0u64)
             };
             
             let stat = Stat {
@@ -279,7 +300,7 @@ impl Filesystem for NinepServer {
                 gid: 0,
                 nlink,
                 rdev: 0,
-                size: 0,
+                size,
                 blksize: 512,
                 blocks: 0,
                 atime: rs9p::fcall::Time { sec: 1, nsec: 0 },
