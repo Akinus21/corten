@@ -1,4 +1,7 @@
 use crate::db::{self, get_db_path};
+
+use std::path::PathBuf;
+use std::ffi::CStr;
 use std::path::Path;
 
 #[cfg(feature = "ninep")]
@@ -8,6 +11,33 @@ pub const NINEP_PORT: u16 = 9564;
 
 fn is_root() -> bool {
     unsafe { libc::geteuid() == 0 }
+}
+
+fn get_user_home(username: &str) -> Option<PathBuf> {
+    unsafe {
+        let mut pwd: libc::passwd = std::mem::zeroed();
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let mut buf: Vec<u8> = vec![0; 8192];
+
+        let mut user_with_nul = username.as_bytes().to_vec();
+        user_with_nul.push(0);
+
+        let ret = libc::getpwnam_r(
+            user_with_nul.as_ptr() as *const libc::c_char,
+            &mut pwd,
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+            &mut result,
+        );
+
+        if ret == 0 && !result.is_null() {
+            let dir = (*result).pw_dir;
+            if !dir.is_null() {
+                return Some(PathBuf::from(CStr::from_ptr(dir).to_string_lossy().into_owned()));
+            }
+        }
+    }
+    None
 }
 
 fn get_pid_file() -> std::path::PathBuf {
@@ -166,13 +196,19 @@ pub fn start_ninep_server_bg() {
     std::thread::sleep(std::time::Duration::from_millis(500));
 
     let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
-        let mut cmd = std::process::Command::new("sudo");
-        cmd.arg("-u")
-            .arg(&sudo_user)
-            .arg(&exe)
-            .arg("ninep-server")
-            .env("SUDO_USER", &sudo_user);
-        cmd.spawn()
+        if let Some(home) = get_user_home(&sudo_user) {
+            let mut cmd = std::process::Command::new("sudo");
+            cmd.arg("-u")
+                .arg(&sudo_user)
+                .arg(&exe)
+                .arg("ninep-server")
+                .env("HOME", home);
+            cmd.spawn()
+        } else {
+            std::process::Command::new(&exe)
+                .arg("ninep-server")
+                .spawn()
+        }
     } else {
         std::process::Command::new(&exe)
             .arg("ninep-server")
