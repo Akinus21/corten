@@ -227,30 +227,33 @@ impl Filesystem for NinepServer {
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_default();
 
-                        if let Ok(conn) = db::init_db() {
-                            if let Ok(tags) = db::get_all_tags(&conn) {
-                                let mut found = false;
-                                for (id, tag, _) in tags.iter() {
-                                    if tag == &tag_name {
-                                        path = child_path;
-                                        wqids.push(QId {
-                                            typ: QIdType::DIR,
-                                            version: 1,
-                                            path: 100 + (*id as u64),
-                                        });
-                                        found = true;
-                                        break;
-                                    }
-                                }
-                                if !found {
-                                    return Err(Error::No(ENOENT));
-                                }
-                            } else {
-                                return Err(Error::No(ENOENT));
-                            }
-                        } else {
-                            return Err(Error::No(ENOENT));
-                        }
+        if let Ok(conn) = db::init_db() {
+            if let Ok(tags) = db::get_all_tags(&conn) {
+                eprintln!("rgetattr: found {} tags in database", tags.len());
+                let mut found = false;
+                for (id, tag, _) in tags.iter() {
+                    if tag == &tag_name {
+                        path = child_path;
+                        wqids.push(QId {
+                            typ: QIdType::DIR,
+                            version: 1,
+                            path: 100 + (*id as u64),
+                        });
+                        found = true;
+                        break;
+                    }
+                }
+                if !found {
+                    return Err(Error::No(ENOENT));
+                }
+            } else {
+                eprintln!("rgetattr: failed to get tags");
+                return Err(Error::No(ENOENT));
+            }
+        } else {
+            eprintln!("rgetattr: failed to init db");
+            return Err(Error::No(ENOENT));
+        }
                     }
                 }
             }
