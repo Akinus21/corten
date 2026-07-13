@@ -154,24 +154,25 @@ fn update_sudoers(exe: &std::path::Path) -> std::io::Result<()> {
 
 pub fn start_ninep_server_bg() {
     cleanup_pid_file();
-    
+
     let exe = std::env::current_exe().unwrap();
-    
+
     if is_root() {
         if let Err(e) = update_sudoers(&exe) {
             eprintln!("Warning: could not update sudoers: {}", e);
         }
     }
-    
+
     std::thread::sleep(std::time::Duration::from_millis(500));
-    
+
     let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
-        std::process::Command::new("sudo")
-            .arg("-u")
+        let mut cmd = std::process::Command::new("sudo");
+        cmd.arg("-u")
             .arg(&sudo_user)
             .arg(&exe)
             .arg("ninep-server")
-            .spawn()
+            .env("SUDO_USER", &sudo_user);
+        cmd.spawn()
     } else {
         std::process::Command::new(&exe)
             .arg("ninep-server")
