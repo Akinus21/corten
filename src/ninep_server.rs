@@ -527,5 +527,8 @@ pub async fn start_server(port: u16) -> std::result::Result<(), String> {
 }
 
 pub async fn run_server() -> std::result::Result<(), String> {
+    if let Some(parent) = db::get_db_path().parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
     start_server(NINEP_PORT).await
 }
