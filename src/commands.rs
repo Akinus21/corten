@@ -202,8 +202,8 @@ pub fn start_ninep_server_bg() {
                 .arg(&sudo_user)
                 .arg(&exe)
                 .arg("ninep-server")
-                .env("HOME", home)
-                .env("CORTEN_DB_PATH", db::get_db_path().to_string_lossy().as_ref());
+                .arg("--db-path")
+                .arg(db::get_db_path().to_string_lossy().as_ref());
             cmd.spawn()
         } else {
             std::process::Command::new(&exe)

@@ -273,6 +273,13 @@ fn main() {
         "ninep-server" => {
             #[cfg(feature = "ninep")]
             {
+                let args: Vec<String> = env::args().collect();
+                for i in 0..args.len() {
+                    if args[i] == "--db-path" && i + 1 < args.len() {
+                        std::env::set_var("CORTEN_DB_PATH", &args[i + 1]);
+                        break;
+                    }
+                }
                 commands::ninep_server_main();
             }
             #[cfg(not(feature = "ninep"))]
