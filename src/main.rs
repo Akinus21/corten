@@ -101,8 +101,10 @@ fn main() {
                 if !std::path::Path::new(&mountpoint).exists() {
                     eprintln!("Mount point '{}' does not exist. Creating...", mountpoint);
                     if let Err(e) = std::fs::create_dir_all(&mountpoint) {
-                        eprintln!("Error creating mount point: {}", e);
-                        std::process::exit(1);
+                        if e.kind() != std::io::ErrorKind::AlreadyExists {
+                            eprintln!("Error creating mount point: {}", e);
+                            std::process::exit(1);
+                        }
                     }
                 }
 
