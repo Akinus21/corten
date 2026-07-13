@@ -24,6 +24,9 @@ pub use tags::{
 
 /// Get the database file path
 pub fn get_db_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("CORTEN_DB_PATH") {
+        return PathBuf::from(path);
+    }
     let home = crate::ai::config::get_real_home_dir();
     let mut path = home;
     path.push(".local");
