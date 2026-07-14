@@ -452,7 +452,8 @@ impl DirEntry {
             + size_of_val(&self.offset)
             + size_of_val(&self.typ)
             + size_of::<u16>()
-            + self.name.len()) as u32
+            + self.name.len()
+            + size_of::<u16>()) as u32
     }
 }
 
