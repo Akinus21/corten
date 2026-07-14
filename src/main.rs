@@ -135,8 +135,9 @@ fn main() {
                         if out.status.success() {
                             println!("Mounted corten at {}", mountpoint);
                         } else {
+                            let stdout = String::from_utf8_lossy(&out.stdout);
                             let stderr = String::from_utf8_lossy(&out.stderr);
-                            eprintln!("Mount failed: {}", stderr);
+                            eprintln!("Mount failed - stdout: {}, stderr: {}", stdout, stderr);
                             std::process::exit(1);
                         }
                     }
