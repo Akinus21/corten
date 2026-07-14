@@ -15,6 +15,18 @@ const ROOT_QID: QId = QId {
     path: 1,
 };
 
+const TRASH_QID: QId = QId {
+    typ: QIdType::DIR,
+    version: 1,
+    path: 9001,
+};
+
+const TRASH_UID_QID: QId = QId {
+    typ: QIdType::DIR,
+    version: 1,
+    path: 9002,
+};
+
 use crate::commands::NINEP_PORT;
 
 pub type NinepFid = Arc<Mutex<PathBuf>>;
@@ -43,13 +55,13 @@ impl NinepServer {
         });
 
         entries.push(DirEntry {
-            qid: ROOT_QID,
+            qid: TRASH_QID,
             offset: 3,
             typ: 4,
             name: ".Trash".to_string(),
         });
         entries.push(DirEntry {
-            qid: ROOT_QID,
+            qid: TRASH_UID_QID,
             offset: 4,
             typ: 4,
             name: ".Trash-1000".to_string(),
@@ -244,10 +256,10 @@ impl Filesystem for NinepServer {
 
         if name == ".Trash" {
             path = child_path;
-            wqids.push(ROOT_QID);
+            wqids.push(TRASH_QID);
         } else if name == ".Trash-1000" {
             path = child_path;
-            wqids.push(ROOT_QID);
+            wqids.push(TRASH_UID_QID);
         } else if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
                 eprintln!("rgetattr: found {} tags in database", tags.len());
@@ -332,8 +344,10 @@ impl Filesystem for NinepServer {
                     let last = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    if last == ".Trash" || last == ".Trash-1000" {
-                        1u64
+                    if last == ".Trash" {
+                        9001u64
+                    } else if last == ".Trash-1000" {
+                        9002u64
                     } else {
                         let mut result = 1u64;
                         if let Ok(conn) = db::init_db() {
@@ -395,7 +409,7 @@ impl Filesystem for NinepServer {
 
     fn rlopen<'life0, 'life1, 'async_trait>(
         &'life0 self,
-        _fid: &'life1 FId<Self::FId>,
+        fid: &'life1 FId<Self::FId>,
         _flags: u32,
     ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
     where
@@ -403,9 +417,24 @@ impl Filesystem for NinepServer {
         'life0: 'async_trait,
         'life1: 'async_trait,
     {
+        let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
+            let qid = if path == PathBuf::from("/") {
+                ROOT_QID
+            } else {
+                let last = path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if last == ".Trash" {
+                    TRASH_QID
+                } else if last == ".Trash-1000" {
+                    TRASH_UID_QID
+                } else {
+                    ROOT_QID
+                }
+            };
             Ok(FCall::RlOpen {
-                qid: ROOT_QID,
+                qid,
                 iounit: 65536,
             })
         })
@@ -511,9 +540,14 @@ impl Filesystem for NinepServer {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            if last == ".Trash" || last == ".Trash-1000" {
+            if last == ".Trash" {
                 let mut e = Vec::new();
-                e.push(DirEntry { qid: ROOT_QID, offset: 1, typ: 4, name: ".".to_string() });
+                e.push(DirEntry { qid: TRASH_QID, offset: 1, typ: 4, name: ".".to_string() });
+                e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
+                e
+            } else if last == ".Trash-1000" {
+                let mut e = Vec::new();
+                e.push(DirEntry { qid: TRASH_UID_QID, offset: 1, typ: 4, name: ".".to_string() });
                 e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
                 e
             } else {
