@@ -43,13 +43,13 @@ impl NinepServer {
         });
 
         entries.push(DirEntry {
-            qid: QId { typ: QIdType::DIR, version: 1, path: 9001 },
+            qid: ROOT_QID,
             offset: 3,
             typ: 4,
             name: ".Trash".to_string(),
         });
         entries.push(DirEntry {
-            qid: QId { typ: QIdType::DIR, version: 1, path: 9002 },
+            qid: ROOT_QID,
             offset: 4,
             typ: 4,
             name: ".Trash-1000".to_string(),
@@ -244,10 +244,10 @@ impl Filesystem for NinepServer {
 
         if name == ".Trash" {
             path = child_path;
-            wqids.push(QId { typ: QIdType::DIR, version: 1, path: 9001 });
+            wqids.push(ROOT_QID);
         } else if name == ".Trash-1000" {
             path = child_path;
-            wqids.push(QId { typ: QIdType::DIR, version: 1, path: 9002 });
+            wqids.push(ROOT_QID);
         } else if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
                 eprintln!("rgetattr: found {} tags in database", tags.len());
@@ -332,10 +332,8 @@ impl Filesystem for NinepServer {
                     let last = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    if last == ".Trash" {
-                        9001u64
-                    } else if last == ".Trash-1000" {
-                        9002u64
+                    if last == ".Trash" || last == ".Trash-1000" {
+                        1u64
                     } else {
                         let mut result = 1u64;
                         if let Ok(conn) = db::init_db() {
