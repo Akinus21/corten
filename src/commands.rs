@@ -244,6 +244,22 @@ pub fn ninep_server_main() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let bt = std::backtrace::Backtrace::capture();
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "unknown panic".to_string()
+        };
+        let loc = if let Some(loc) = info.location() {
+            format!("{}:{}:{}", loc.file(), loc.line(), loc.column())
+        } else {
+            "unknown location".to_string()
+        };
+        let log = format!("PANIC at {}: {}\nBacktrace:\n{}\n", loc, msg, bt);
+        eprintln!("{}", log);
+        let _ = std::fs::write("/tmp/corten-panic.log", &log);
         default_hook(info);
         cleanup_pid_file();
     }));
