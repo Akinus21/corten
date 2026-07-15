@@ -12,9 +12,10 @@ use {
     },
     async_trait::async_trait,
     bytes::buf::{Buf, BufMut},
-    futures::sink::SinkExt,
+    futures::{sink::SinkExt, FutureExt},
     std::{
         collections::HashMap,
+        panic::AssertUnwindSafe,
         path::{Path, PathBuf},
         sync::Arc,
     },
@@ -755,13 +756,30 @@ where
         let framedwrite = framedwrite.clone();
 
         tokio::spawn(async move {
-            let response_fcall = dispatch_once(&msg, fs, fids).await.unwrap_or_else(|e| {
-                error!("{:?}: Error: \"{}\": {:?}", MsgType::from(&msg.body), e, e);
-                eprintln!("rs9p: returning error for {:?}: {}", MsgType::from(&msg.body), e);
-                FCall::RlError {
-                    ecode: e.errno() as u32,
+            let dispatch_result = AssertUnwindSafe(dispatch_once(&msg, fs, fids))
+                .catch_unwind()
+                .await;
+            let response_fcall = match dispatch_result {
+                Ok(result) => result.unwrap_or_else(|e| {
+                    error!("{:?}: Error: \"{}\": {:?}", MsgType::from(&msg.body), e, e);
+                    eprintln!("rs9p: returning error for {:?}: {}", MsgType::from(&msg.body), e);
+                    FCall::RlError {
+                        ecode: e.errno() as u32,
+                    }
+                }),
+                Err(panic_payload) => {
+                    let panic_msg = if let Some(s) = panic_payload.downcast_ref::<&str>() {
+                        s.to_string()
+                    } else if let Some(s) = panic_payload.downcast_ref::<String>() {
+                        s.clone()
+                    } else {
+                        "unknown panic in dispatch".to_string()
+                    };
+                    let bt = std::backtrace::Backtrace::capture();
+                    eprintln!("rs9p: PANIC in dispatch for {:?}: {}\nBacktrace:\n{}", MsgType::from(&msg.body), panic_msg, bt);
+                    FCall::RlError { ecode: 5 }  // EIO
                 }
-            });
+            };
 
             if MsgType::from(&response_fcall).is_r() {
                 let response = Msg {
