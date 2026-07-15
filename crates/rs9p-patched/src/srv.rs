@@ -745,9 +745,22 @@ where
     let framedwrite = Arc::new(Mutex::new(framedwrite));
 
     while let Some(bytes) = framedread.next().await {
-        let bytes = bytes?;
+        let bytes = match bytes {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("rs9p: framedread error: {:?}", e);
+                return Err(e.into());
+            }
+        };
+        eprintln!("rs9p: got frame of {} bytes", bytes.len());
 
-        let msg = serialize::read_msg(&mut bytes.reader())?;
+        let msg = match serialize::read_msg(&mut bytes.reader()) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("rs9p: read_msg error: {:?}, skipping frame", e);
+                continue;
+            }
+        };
         eprintln!("rs9p: received message: {:?}", msg);
         debug!("\t← {:?}", msg);
 
