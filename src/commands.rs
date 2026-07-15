@@ -242,7 +242,9 @@ fn write_pid_file_with_pid(pid: u32) -> std::io::Result<()> {
 #[cfg(feature = "ninep")]
 pub fn ninep_server_main() {
     let rt = tokio::runtime::Runtime::new().unwrap();
-    std::panic::set_hook(Box::new(|_| {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default_hook(info);
         cleanup_pid_file();
     }));
     if let Err(e) = at_exit() {
