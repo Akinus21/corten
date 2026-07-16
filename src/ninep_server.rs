@@ -231,7 +231,6 @@ impl Filesystem for NinepServer {
 
         if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
-                eprintln!("rgetattr: found {} tags in database", tags.len());
                 let mut found = false;
                 for (id, tag, _) in tags.iter() {
                     if tag == &tag_name {
@@ -249,11 +248,9 @@ impl Filesystem for NinepServer {
                     return Err(Error::No(ENOENT));
                 }
             } else {
-                eprintln!("rgetattr: failed to get tags");
                 return Err(Error::No(ENOENT));
             }
         } else {
-            eprintln!("rgetattr: failed to init db");
             return Err(Error::No(ENOENT));
         }
                     }
@@ -340,7 +337,7 @@ impl Filesystem for NinepServer {
                 if path == PathBuf::from("/") {
                     let entries = Self::list_root_entries_sync();
                     let child_count = entries.len().saturating_sub(2);
-                    ((child_count + 2) as u64, 0u64)
+                    ((child_count + 3).max(4) as u64, 0u64)
                 } else {
                     (2u64, 0u64)
                 }
@@ -361,7 +358,6 @@ impl Filesystem for NinepServer {
                 mtime: rs9p::fcall::Time { sec: 1, nsec: 0 },
                 ctime: rs9p::fcall::Time { sec: 1, nsec: 0 },
             };
-            eprintln!("rgetattr: path={:?}, qid={:?}, stat={:?}", path, qid, stat);
             Ok(FCall::RGetAttr {
                 valid: GetAttrMask::MODE.union(GetAttrMask::NLINK).union(GetAttrMask::UID).union(GetAttrMask::GID).union(GetAttrMask::RDEV).union(GetAttrMask::ATIME).union(GetAttrMask::MTIME).union(GetAttrMask::CTIME).union(GetAttrMask::INO).union(GetAttrMask::SIZE).union(GetAttrMask::BLOCKS),
                 qid,
@@ -491,7 +487,6 @@ impl Filesystem for NinepServer {
                 .unwrap_or_default();
             Self::list_tag_entries_sync(&last)
         };
-        eprintln!("rreaddir: found {} entries", entries.len());
         Box::pin(async move {
             let mut dir_data = DirEntryData::new();
             let mut total: u32 = 0;
@@ -506,7 +501,6 @@ impl Filesystem for NinepServer {
                 total += entry_size;
                 dir_data.push(entry);
             }
-            eprintln!("rreaddir: returning {} entries, {} bytes", dir_data.data().len(), total);
             Ok(FCall::RReadDir {
                 data: dir_data,
             })
