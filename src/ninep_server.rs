@@ -260,6 +260,9 @@ impl Filesystem for NinepServer {
         } else if name == ".Trash-1000" {
             path = child_path;
             wqids.push(TRASH_UID_QID);
+        } else if path == PathBuf::from("/.Trash") && name == "1000" {
+            path = child_path;
+            wqids.push(TRASH_UID_QID);
         } else if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
                 eprintln!("rgetattr: found {} tags in database", tags.len());
