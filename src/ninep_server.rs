@@ -343,13 +343,17 @@ impl Filesystem for NinepServer {
             let path_value = if is_dir {
                 if path == PathBuf::from("/") {
                     1u64
+                } else if path == PathBuf::from("/.Trash") {
+                    9001u64
+                } else if path == PathBuf::from("/.Trash/1000") {
+                    9002u64
                 } else {
                     let last = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
                     if last == ".Trash" {
                         9001u64
-                    } else if last == ".Trash-1000" {
+                    } else if last == ".Trash-1000" || (path.parent().map(|p| p.to_string_lossy().as_ref() == "/.Trash").unwrap_or(false) && last == "1000") {
                         9002u64
                     } else {
                         let mut result = 1u64;
@@ -403,7 +407,20 @@ impl Filesystem for NinepServer {
             };
             eprintln!("rgetattr: path={:?}, qid={:?}, stat={:?}", path, qid, stat);
             Ok(FCall::RGetAttr {
-                valid: GetAttrMask::MODE.union(GetAttrMask::NLINK).union(GetAttrMask::UID).union(GetAttrMask::GID).union(GetAttrMask::RDEV).union(GetAttrMask::ATIME).union(GetAttrMask::MTIME).union(GetAttrMask::CTIME).union(GetAttrMask::INO).union(GetAttrMask::SIZE).union(GetAttrMask::BLOCKS),
+                valid: GetAttrMask::MODE
+                    .union(GetAttrMask::NLINK)
+                    .union(GetAttrMask::UID)
+                    .union(GetAttrMask::GID)
+                    .union(GetAttrMask::RDEV)
+                    .union(GetAttrMask::ATIME)
+                    .union(GetAttrMask::MTIME)
+                    .union(GetAttrMask::CTIME)
+                    .union(GetAttrMask::INO)
+                    .union(GetAttrMask::SIZE)
+                    .union(GetAttrMask::BLOCKS)
+                    .union(GetAttrMask::BTIME)
+                    .union(GetAttrMask::GEN)
+                    .union(GetAttrMask::DATA_VERSION),
                 qid,
                 stat,
             })
