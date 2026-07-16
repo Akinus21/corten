@@ -393,9 +393,9 @@ impl From<fs::Metadata> for Stat {
 impl<'a> From<&'a fs::Metadata> for Stat {
     fn from(attr: &'a fs::Metadata) -> Self {
         Stat {
-            mode: attr.mode(),
-            uid: attr.uid(),
-            gid: attr.gid(),
+            mode: attr.mode() as u64,
+            uid: attr.uid() as u64,
+            gid: attr.gid() as u64,
             nlink: attr.nlink(),
             rdev: attr.rdev(),
             size: attr.size(),
