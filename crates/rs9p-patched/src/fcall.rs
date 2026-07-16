@@ -360,11 +360,11 @@ pub struct Time {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Stat {
     /// Protection
-    pub mode: u32,
+    pub mode: u64,
     /// User ID of owner
-    pub uid: u32,
+    pub uid: u64,
     /// Group ID of owner
-    pub gid: u32,
+    pub gid: u64,
     /// Number of hard links
     pub nlink: u64,
     /// Device ID (if special file)
@@ -393,9 +393,9 @@ impl From<fs::Metadata> for Stat {
 impl<'a> From<&'a fs::Metadata> for Stat {
     fn from(attr: &'a fs::Metadata) -> Self {
         Stat {
-            mode: attr.mode(),
-            uid: attr.uid(),
-            gid: attr.gid(),
+            mode: attr.mode() as u64,
+            uid: attr.uid() as u64,
+            gid: attr.gid() as u64,
             nlink: attr.nlink(),
             rdev: attr.rdev(),
             size: attr.size(),
@@ -420,9 +420,9 @@ impl<'a> From<&'a fs::Metadata> for Stat {
 /// Subset of `Stat` used for `TSetAttr`
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SetAttr {
-    pub mode: u32,
-    pub uid: u32,
-    pub gid: u32,
+    pub mode: u64,
+    pub uid: u64,
+    pub gid: u64,
     pub size: u64,
     pub atime: Time,
     pub mtime: Time,

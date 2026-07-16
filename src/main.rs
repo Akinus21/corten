@@ -25,10 +25,10 @@ fn main() {
             println!("  init         Initialize the corten database");
             println!("  tags         List all tags");
             println!("  mount        Mount the tagged filesystem via 9P");
-            println!("               Usage: corten mount [mountpoint] (default: ~/Corten)");
+            println!("               Usage: corten mount [mountpoint] (default: /mnt/corten)");
             println!("               Note: requires sudo (superuser) for mount");
             println!("  unmount      Unmount the corten filesystem");
-            println!("               Usage: corten unmount [mountpoint] (default: ~/Corten)");
+            println!("               Usage: corten unmount [mountpoint] (default: /mnt/corten)");
             println!("  daemon       Start the daemon (filewatcher, AI recommendations)");
             println!("  suggest      Prompt corten for label suggestions");
             println!("               Usage: corten suggest [path]");
