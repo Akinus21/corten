@@ -15,18 +15,6 @@ const ROOT_QID: QId = QId {
     path: 1,
 };
 
-const TRASH_QID: QId = QId {
-    typ: QIdType::DIR,
-    version: 1,
-    path: 9001,
-};
-
-const TRASH_UID_QID: QId = QId {
-    typ: QIdType::DIR,
-    version: 1,
-    path: 9002,
-};
-
 use crate::commands::NINEP_PORT;
 
 pub type NinepFid = Arc<Mutex<PathBuf>>;
@@ -54,22 +42,9 @@ impl NinepServer {
             name: "..".to_string(),
         });
 
-        entries.push(DirEntry {
-            qid: TRASH_QID,
-            offset: 3,
-            typ: 4,
-            name: ".Trash".to_string(),
-        });
-        entries.push(DirEntry {
-            qid: TRASH_UID_QID,
-            offset: 4,
-            typ: 4,
-            name: ".Trash-1000".to_string(),
-        });
-
         if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
-                let mut real_offset = 5u64;
+                let mut real_offset = 3u64;
                 for (id, tag_name, _) in tags.iter() {
                     if !tag_name.contains('/') {
                         entries.push(DirEntry {
@@ -254,16 +229,7 @@ impl Filesystem for NinepServer {
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_default();
 
-        if name == ".Trash" {
-            path = child_path;
-            wqids.push(TRASH_QID);
-        } else if name == ".Trash-1000" {
-            path = child_path;
-            wqids.push(TRASH_UID_QID);
-        } else if path == PathBuf::from("/.Trash") && name == "1000" {
-            path = child_path;
-            wqids.push(TRASH_UID_QID);
-        } else if let Ok(conn) = db::init_db() {
+        if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
                 eprintln!("rgetattr: found {} tags in database", tags.len());
                 let mut found = false;
@@ -343,32 +309,22 @@ impl Filesystem for NinepServer {
             let path_value = if is_dir {
                 if path == PathBuf::from("/") {
                     1u64
-                } else if path == PathBuf::from("/.Trash") {
-                    9001u64
-                } else if path == PathBuf::from("/.Trash/1000") {
-                    9002u64
                 } else {
                     let last = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    if last == ".Trash" {
-                        9001u64
-                    } else if last == ".Trash-1000" || (path.parent().map(|p| p.to_string_lossy().as_ref() == "/.Trash").unwrap_or(false) && last == "1000") {
-                        9002u64
-                    } else {
-                        let mut result = 1u64;
-                        if let Ok(conn) = db::init_db() {
-                            if let Ok(tags) = db::get_all_tags(&conn) {
-                                for (id, name, _) in tags.iter() {
-                                    if name == &last {
-                                        result = 100 + (*id as u64);
-                                        break;
-                                    }
+                    let mut result = 1u64;
+                    if let Ok(conn) = db::init_db() {
+                        if let Ok(tags) = db::get_all_tags(&conn) {
+                            for (id, name, _) in tags.iter() {
+                                if name == &last {
+                                    result = 100 + (*id as u64);
+                                    break;
                                 }
                             }
                         }
-                        result
                     }
+                    result
                 }
             } else {
                 0u64
@@ -407,20 +363,7 @@ impl Filesystem for NinepServer {
             };
             eprintln!("rgetattr: path={:?}, qid={:?}, stat={:?}", path, qid, stat);
             Ok(FCall::RGetAttr {
-                valid: GetAttrMask::MODE
-                    .union(GetAttrMask::NLINK)
-                    .union(GetAttrMask::UID)
-                    .union(GetAttrMask::GID)
-                    .union(GetAttrMask::RDEV)
-                    .union(GetAttrMask::ATIME)
-                    .union(GetAttrMask::MTIME)
-                    .union(GetAttrMask::CTIME)
-                    .union(GetAttrMask::INO)
-                    .union(GetAttrMask::SIZE)
-                    .union(GetAttrMask::BLOCKS)
-                    .union(GetAttrMask::BTIME)
-                    .union(GetAttrMask::GEN)
-                    .union(GetAttrMask::DATA_VERSION),
+                valid: GetAttrMask::MODE.union(GetAttrMask::NLINK).union(GetAttrMask::UID).union(GetAttrMask::GID).union(GetAttrMask::RDEV).union(GetAttrMask::ATIME).union(GetAttrMask::MTIME).union(GetAttrMask::CTIME).union(GetAttrMask::INO).union(GetAttrMask::SIZE).union(GetAttrMask::BLOCKS),
                 qid,
                 stat,
             })
@@ -439,20 +382,7 @@ impl Filesystem for NinepServer {
     {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
-            let qid = if path == PathBuf::from("/") {
-                ROOT_QID
-            } else {
-                let last = path.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                if last == ".Trash" {
-                    TRASH_QID
-                } else if last == ".Trash-1000" {
-                    TRASH_UID_QID
-                } else {
-                    ROOT_QID
-                }
-            };
+            let qid = ROOT_QID;
             Ok(FCall::RlOpen {
                 qid,
                 iounit: 65536,
@@ -552,7 +482,6 @@ impl Filesystem for NinepServer {
         'life1: 'async_trait,
     {
         let path = fid.aux.lock().unwrap().clone();
-        eprintln!("rreaddir: path={:?}, offset={}, count={}", path, offset, count);
         let entries = if path == PathBuf::from("/") {
             Self::list_root_entries_sync()
         } else {
@@ -560,19 +489,7 @@ impl Filesystem for NinepServer {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            if last == ".Trash" {
-                let mut e = Vec::new();
-                e.push(DirEntry { qid: TRASH_QID, offset: 1, typ: 4, name: ".".to_string() });
-                e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
-                e
-            } else if last == ".Trash-1000" {
-                let mut e = Vec::new();
-                e.push(DirEntry { qid: TRASH_UID_QID, offset: 1, typ: 4, name: ".".to_string() });
-                e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
-                e
-            } else {
-                Self::list_tag_entries_sync(&last)
-            }
+            Self::list_tag_entries_sync(&last)
         };
         eprintln!("rreaddir: found {} entries", entries.len());
         Box::pin(async move {
