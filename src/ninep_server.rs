@@ -524,7 +524,7 @@ impl Filesystem for NinepServer {
         &'life0 self,
         fid: &'life1 FId<Self::FId>,
         offset: u64,
-        _count: u32,
+        count: u32,
     ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
     where
         Self: Sync + 'async_trait,
@@ -532,7 +532,7 @@ impl Filesystem for NinepServer {
         'life1: 'async_trait,
     {
         let path = fid.aux.lock().unwrap().clone();
-        eprintln!("rreaddir: path={:?}, offset={}, count={}", path, offset, _count);
+        eprintln!("rreaddir: path={:?}, offset={}, count={}", path, offset, count);
         let entries = if path == PathBuf::from("/") {
             Self::list_root_entries_sync()
         } else {
@@ -557,12 +557,19 @@ impl Filesystem for NinepServer {
         eprintln!("rreaddir: found {} entries", entries.len());
         Box::pin(async move {
             let mut dir_data = DirEntryData::new();
+            let mut total: u32 = 0;
             for entry in entries {
-                if entry.offset > offset {
-                    dir_data.push(entry);
+                if entry.offset <= offset {
+                    continue;
                 }
+                let entry_size = entry.size();
+                if total + entry_size > count {
+                    break;
+                }
+                total += entry_size;
+                dir_data.push(entry);
             }
-            eprintln!("rreaddir: returning {} entries", dir_data.data().len());
+            eprintln!("rreaddir: returning {} entries, {} bytes", dir_data.data().len(), total);
             Ok(FCall::RReadDir {
                 data: dir_data,
             })
