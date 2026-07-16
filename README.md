@@ -26,7 +26,7 @@ corten files --tag "important AND NOT readme"
 | `corten tags` | List all tags in the database |
 | `corten files --tag <query>` | List files matching a tag query |
 | `corten suggest <file>` | Get AI tag suggestions for a file |
-| `corten mount <dir> <mountpoint>` | Mount FUSE filesystem |
+| `corten mount [mountpoint]` | Mount 9P filesystem (default: /mnt/corten) |
 | `corten daemon` | Run the MCP server |
 | `corten mcp` | Run as MCP server for AI tools |
 

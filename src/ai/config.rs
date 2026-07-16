@@ -124,7 +124,7 @@ auto_tag_threshold = 0.85
 
 # Mount configuration
 [mount]
-mount_point = "~/Corten"
+mount_point = "/mnt/corten"
 "#;
     std::fs::write(config_path, default_config)
 }
@@ -143,7 +143,7 @@ pub struct MountConfig {
 impl Default for MountConfig {
     fn default() -> Self {
         Self {
-            mount_point: "~/Corten".to_string(),
+            mount_point: "/mnt/corten".to_string(),
         }
     }
 }

@@ -36,7 +36,7 @@ Tags support **parent/child relationships**. When a child tag is applied, all pa
 | `corten tag <file> --add <tags>` | Add tags to a file |
 | `corten files --tag "query"` | Search files by tag expression |
 | `corten suggest <path>` | Get AI tag suggestions |
-| `corten mount <dir> <mountpoint>` | Mount FUSE filesystem |
+| `corten mount [mountpoint]` | Mount 9P filesystem (default: /mnt/corten) |
 | `corten mcp [port]` | Start MCP server |
 
 ---
