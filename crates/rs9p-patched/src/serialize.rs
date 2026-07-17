@@ -263,7 +263,7 @@ impl Encodable for DirEntryData {
         match self
             .data()
             .iter()
-            .fold(Encoder::new(w) << &self.size(), |acc, e| acc << e)
+            .fold(Encoder::new(w) << &(self.data().len() as u32), |acc, e| acc << e)
         {
             SResult(Ok(enc)) => Ok(enc.bytes_written()),
             SResult(Err(e)) => Err(e),
