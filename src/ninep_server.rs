@@ -374,7 +374,7 @@ impl Filesystem for NinepServer {
                 if path == PathBuf::from("/") {
                     let entries = Self::list_root_entries_sync();
                     let child_count = entries.len().saturating_sub(2);
-                    ((child_count + 3).max(4) as u64, 0u64)
+                    ((child_count + 2) as u64, 0u64)
                 } else {
                     (2u64, 0u64)
                 }
