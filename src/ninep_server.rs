@@ -15,6 +15,18 @@ const ROOT_QID: QId = QId {
     path: 1,
 };
 
+const TRASH_QID: QId = QId {
+    typ: QIdType::DIR,
+    version: 1,
+    path: 9001,
+};
+
+const TRASH_UID_QID: QId = QId {
+    typ: QIdType::DIR,
+    version: 1,
+    path: 9002,
+};
+
 use crate::commands::NINEP_PORT;
 
 pub type NinepFid = Arc<Mutex<PathBuf>>;
@@ -42,9 +54,22 @@ impl NinepServer {
             name: "..".to_string(),
         });
 
+        entries.push(DirEntry {
+            qid: QId { typ: QIdType::DIR, version: 1, path: 9001 },
+            offset: 3,
+            typ: 4,
+            name: ".Trash".to_string(),
+        });
+        entries.push(DirEntry {
+            qid: QId { typ: QIdType::DIR, version: 1, path: 9002 },
+            offset: 4,
+            typ: 4,
+            name: ".Trash-1000".to_string(),
+        });
+
         if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
-                let mut real_offset = 3u64;
+                let mut real_offset = 5u64;
                 for (id, tag_name, _) in tags.iter() {
                     if !tag_name.contains('/') {
                         entries.push(DirEntry {
@@ -225,38 +250,46 @@ impl Filesystem for NinepServer {
                     }
                     _ => {
                         let child_path = path.join(name);
-                        let tag_name = child_path.file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_default();
+                        if name == ".Trash" {
+                            path = child_path;
+                            wqids.push(QId { typ: QIdType::DIR, version: 1, path: 9001 });
+                        } else if name == ".Trash-1000" {
+                            path = child_path;
+                            wqids.push(QId { typ: QIdType::DIR, version: 1, path: 9002 });
+                        } else {
+                            let tag_name = child_path.file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default();
 
-        if let Ok(conn) = db::init_db() {
-            if let Ok(tags) = db::get_all_tags(&conn) {
-                let mut found = false;
-                for (id, tag, _) in tags.iter() {
-                    if tag == &tag_name {
-                        path = child_path;
-                        wqids.push(QId {
-                            typ: QIdType::DIR,
-                            version: 1,
-                            path: 100 + (*id as u64),
-                        });
-                        found = true;
-                        break;
+                            if let Ok(conn) = db::init_db() {
+                                if let Ok(tags) = db::get_all_tags(&conn) {
+                                    let mut found = false;
+                                    for (id, tag, _) in tags.iter() {
+                                        if tag == &tag_name {
+                                            path = child_path;
+                                            wqids.push(QId {
+                                                typ: QIdType::DIR,
+                                                version: 1,
+                                                path: 100 + (*id as u64),
+                                            });
+                                            found = true;
+                                            break;
+                                        }
+                                    }
+                                    if !found {
+                                        return Err(Error::No(ENOENT));
+                                    }
+                                } else {
+                                    return Err(Error::No(ENOENT));
+                                }
+                            } else {
+                                return Err(Error::No(ENOENT));
+                            }
+                        }
                     }
                 }
-                if !found {
-                    return Err(Error::No(ENOENT));
-                }
-            } else {
-                return Err(Error::No(ENOENT));
             }
-        } else {
-            return Err(Error::No(ENOENT));
-        }
-                    }
-                }
-            }
-            
+
             *newfid.aux.lock().unwrap() = path;
             Ok(FCall::RWalk { wqids })
         })
@@ -306,6 +339,10 @@ impl Filesystem for NinepServer {
             let path_value = if is_dir {
                 if path == PathBuf::from("/") {
                     1u64
+                } else if path == PathBuf::from("/.Trash") {
+                    9001u64
+                } else if path == PathBuf::from("/.Trash-1000") {
+                    9002u64
                 } else {
                     let last = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
@@ -378,7 +415,13 @@ impl Filesystem for NinepServer {
     {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
-            let qid = ROOT_QID;
+            let qid = if path == PathBuf::from("/.Trash") {
+                TRASH_QID
+            } else if path == PathBuf::from("/.Trash-1000") {
+                TRASH_UID_QID
+            } else {
+                ROOT_QID
+            };
             Ok(FCall::RlOpen {
                 qid,
                 iounit: 65536,
@@ -480,6 +523,16 @@ impl Filesystem for NinepServer {
         let path = fid.aux.lock().unwrap().clone();
         let entries = if path == PathBuf::from("/") {
             Self::list_root_entries_sync()
+        } else if path == PathBuf::from("/.Trash") {
+            let mut e = Vec::new();
+            e.push(DirEntry { qid: TRASH_QID, offset: 1, typ: 4, name: ".".to_string() });
+            e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
+            e
+        } else if path == PathBuf::from("/.Trash-1000") {
+            let mut e = Vec::new();
+            e.push(DirEntry { qid: TRASH_UID_QID, offset: 1, typ: 4, name: ".".to_string() });
+            e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
+            e
         } else {
             let last = path
                 .file_name()
