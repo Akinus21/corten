@@ -420,7 +420,13 @@ impl Filesystem for NinepServer {
     {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
-            let qid = ROOT_QID;
+            let qid = if path == PathBuf::from("/.Trash") {
+                TRASH_QID
+            } else if path == PathBuf::from("/.Trash-1000") {
+                TRASH_UID_QID
+            } else {
+                ROOT_QID
+            };
             Ok(FCall::RlOpen {
                 qid,
                 iounit: 65536,
@@ -522,6 +528,16 @@ impl Filesystem for NinepServer {
         let path = fid.aux.lock().unwrap().clone();
         let entries = if path == PathBuf::from("/") {
             Self::list_root_entries_sync()
+        } else if path == PathBuf::from("/.Trash") {
+            let mut e = Vec::new();
+            e.push(DirEntry { qid: TRASH_QID, offset: 1, typ: 4, name: ".".to_string() });
+            e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
+            e
+        } else if path == PathBuf::from("/.Trash-1000") {
+            let mut e = Vec::new();
+            e.push(DirEntry { qid: TRASH_UID_QID, offset: 1, typ: 4, name: ".".to_string() });
+            e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
+            e
         } else {
             let last = path
                 .file_name()
