@@ -58,39 +58,32 @@ pub fn is_server_running() -> bool {
                     }
                     return true;
                 }
+                let _ = std::fs::remove_file(&pid_file);
             }
-        }
-        
-        use std::net::TcpListener;
-        if TcpListener::bind(("127.0.0.1", NINEP_PORT)).is_err() {
-            kill_process_on_port(NINEP_PORT);
         }
     }
     
     false
 }
 
-#[cfg(unix)]
-fn kill_process_on_port(port: u16) {
-    use std::process::Command;
-    let output = Command::new("lsof")
-        .args(["-t", "-i", &format!(":{}", port)])
-        .output();
-    
-    if let Ok(out) = output {
-        let pid_str = String::from_utf8_lossy(&out.stdout);
-        for pid in pid_str.trim().split('\n') {
-            if let Ok(pid) = pid.trim().parse::<i32>() {
-                if pid > 0 {
-                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-                }
+pub fn port_listeners_process_name() -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::process::Command;
+        let output = Command::new("lsof")
+            .args(["-i", &format!(":{}", NINEP_PORT)])
+            .output()
+            .ok()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines().skip(1) {
+            let cmd = line.split_whitespace().next()?;
+            if !cmd.is_empty() {
+                return Some(cmd.to_string());
             }
         }
     }
+    None
 }
-
-#[cfg(not(unix))]
-fn kill_process_on_port(_port: u16) {}
 
 fn write_pid_file() -> std::io::Result<()> {
     let pid_file = get_pid_file();

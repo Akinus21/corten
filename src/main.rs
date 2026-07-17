@@ -80,15 +80,16 @@ fn main() {
                         .args(&["mount"])
                         .args(env::args().skip(2))
                         .spawn();
-                    
+
                     if let Ok(mut child) = result {
                         std::process::exit(child.wait().map(|s| s.code().unwrap_or(1)).unwrap_or(1));
                     } else {
-                        eprintln!("Failed to run sudo corten mount");
+                        eprintln!("Failed to re-exec corten via sudo. Is sudo installed?");
+                        eprintln!("Mount requires root. Either run as root, install sudo, or run: sudo corten mount {}", args.get(2).cloned().unwrap_or_default());
                         std::process::exit(1);
                     }
                 }
-                
+
                 let cfg = ai::config::load_mount_config();
                 let mountpoint_arg = args.get(2).map(|s| s.as_str()).unwrap_or(&cfg.mount_point);
                 let home = ai::config::get_real_home_dir();
@@ -104,6 +105,11 @@ fn main() {
                     std::fs::set_permissions(&mountpoint, std::os::unix::fs::PermissionsExt::from_mode(0o755)).ok();
                 }
 
+                if let Some(name) = commands::port_listeners_process_name() {
+                    eprintln!("Port {} is already in use by '{}'. Stop that process or change NINEP_PORT.", commands::NINEP_PORT, name);
+                    std::process::exit(1);
+                }
+
                 if !commands::is_server_running() {
                     commands::start_ninep_server_bg();
                     for _ in 0..10 {
@@ -114,6 +120,13 @@ fn main() {
                     }
                 } else {
                     println!("9P server already running.");
+                }
+
+                if std::process::Command::new("mount").arg("--version").output().is_err() {
+                    eprintln!("The 'mount' command (util-linux) was not found on PATH.");
+                    eprintln!("Install it (e.g. 'apt install mount' / 'dnf install util-linux') or run the mount manually:");
+                    eprintln!("  sudo mount -t 9p -o trans=tcp,port={},version=9p2000.L 127.0.0.1 {}", commands::NINEP_PORT, mountpoint);
+                    std::process::exit(1);
                 }
 
                 let port = commands::NINEP_PORT;
@@ -133,7 +146,18 @@ fn main() {
                         } else {
                             let stdout = String::from_utf8_lossy(&out.stdout);
                             let stderr = String::from_utf8_lossy(&out.stderr);
-                            eprintln!("Mount failed - stdout: {}, stderr: {}", stdout, stderr);
+                            eprintln!("Mount failed.");
+                            if !stderr.is_empty() {
+                                eprintln!("mount stderr: {}", stderr.trim());
+                            }
+                            if !stdout.is_empty() {
+                                eprintln!("mount stdout: {}", stdout.trim());
+                            }
+                            eprintln!("Hint: this usually means the 9P kernel module is not loaded. Try:");
+                            eprintln!("  sudo modprobe 9p 9pnet");
+                            eprintln!("  sudo modprobe 9pnet_virtio   # for virtio-9p transports");
+                            eprintln!("Then re-run: sudo corten mount {}", mountpoint);
+                            eprintln!("Or invoke mount directly: sudo mount -t 9p -o trans=tcp,port={},version=9p2000.L 127.0.0.1 {}", port, mountpoint);
                             std::process::exit(1);
                         }
                     }
@@ -162,11 +186,12 @@ fn main() {
                         .args(&["unmount"])
                         .args(env::args().skip(2))
                         .spawn();
-                    
+
                     if let Ok(mut child) = result {
                         std::process::exit(child.wait().map(|s| s.code().unwrap_or(1)).unwrap_or(1));
                     } else {
-                        eprintln!("Failed to run sudo corten unmount");
+                        eprintln!("Failed to re-exec corten via sudo. Is sudo installed?");
+                        eprintln!("Unmount requires root. Either run as root or run: sudo corten unmount {}", args.get(2).cloned().unwrap_or_default());
                         std::process::exit(1);
                     }
                 }
