@@ -40,7 +40,6 @@ pub fn get_db_path() -> PathBuf {
 /// Initialize the database connection and create tables
 pub fn init_db() -> Result<Connection> {
     let db_path = get_db_path();
-    eprintln!("init_db: trying to open database at {:?}", db_path);
     let conn = Connection::open(&db_path)?;
     schema::init_schema(&conn)?;
     Ok(conn)

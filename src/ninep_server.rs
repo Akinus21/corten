@@ -345,6 +345,11 @@ impl Filesystem for NinepServer {
                 (1u64, 0u64)
             };
             
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+
             let stat = Stat {
                 mode: if is_dir { 0o755 | 0o40000 } else { 0o644 | 0o100000 },
                 uid: 65534,
@@ -354,9 +359,9 @@ impl Filesystem for NinepServer {
                 size,
                 blksize: 4096,
                 blocks: if is_dir { 1 } else { 0 },
-                atime: rs9p::fcall::Time { sec: 1, nsec: 0 },
-                mtime: rs9p::fcall::Time { sec: 1, nsec: 0 },
-                ctime: rs9p::fcall::Time { sec: 1, nsec: 0 },
+                atime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
+                mtime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
+                ctime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
             };
             Ok(FCall::RGetAttr {
                 valid: GetAttrMask::MODE.union(GetAttrMask::NLINK).union(GetAttrMask::UID).union(GetAttrMask::GID).union(GetAttrMask::RDEV).union(GetAttrMask::ATIME).union(GetAttrMask::MTIME).union(GetAttrMask::CTIME).union(GetAttrMask::INO).union(GetAttrMask::SIZE).union(GetAttrMask::BLOCKS),
