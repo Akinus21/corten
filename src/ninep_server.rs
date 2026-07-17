@@ -15,6 +15,18 @@ const ROOT_QID: QId = QId {
     path: 1,
 };
 
+const TRASH_QID: QId = QId {
+    typ: QIdType::DIR,
+    version: 1,
+    path: 9001,
+};
+
+const TRASH_UID_QID: QId = QId {
+    typ: QIdType::DIR,
+    version: 1,
+    path: 9002,
+};
+
 use crate::commands::NINEP_PORT;
 
 pub type NinepFid = Arc<Mutex<PathBuf>>;
@@ -42,9 +54,22 @@ impl NinepServer {
             name: "..".to_string(),
         });
 
+        entries.push(DirEntry {
+            qid: TRASH_QID,
+            offset: 3,
+            typ: 4,
+            name: ".Trash".to_string(),
+        });
+        entries.push(DirEntry {
+            qid: TRASH_UID_QID,
+            offset: 4,
+            typ: 4,
+            name: ".Trash-1000".to_string(),
+        });
+
         if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
-                let mut real_offset = 3u64;
+                let mut real_offset = 5u64;
                 for (id, tag_name, _) in tags.iter() {
                     if !tag_name.contains('/') && !tag_name.contains(".Trash") {
                         entries.push(DirEntry {
@@ -225,33 +250,41 @@ impl Filesystem for NinepServer {
                     }
                     _ => {
                         let child_path = path.join(name);
-                        let tag_name = child_path.file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_default();
+                        if name == ".Trash" {
+                            path = child_path;
+                            wqids.push(TRASH_QID);
+                        } else if name == ".Trash-1000" {
+                            path = child_path;
+                            wqids.push(TRASH_UID_QID);
+                        } else {
+                            let tag_name = child_path.file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default();
 
-                        if let Ok(conn) = db::init_db() {
-                            if let Ok(tags) = db::get_all_tags(&conn) {
-                                let mut found = false;
-                                for (id, tag, _) in tags.iter() {
-                                    if tag == &tag_name {
-                                        path = child_path;
-                                        wqids.push(QId {
-                                            typ: QIdType::DIR,
-                                            version: 1,
-                                            path: 100 + (*id as u64),
-                                        });
-                                        found = true;
-                                        break;
+                            if let Ok(conn) = db::init_db() {
+                                if let Ok(tags) = db::get_all_tags(&conn) {
+                                    let mut found = false;
+                                    for (id, tag, _) in tags.iter() {
+                                        if tag == &tag_name {
+                                            path = child_path;
+                                            wqids.push(QId {
+                                                typ: QIdType::DIR,
+                                                version: 1,
+                                                path: 100 + (*id as u64),
+                                            });
+                                            found = true;
+                                            break;
+                                        }
                                     }
-                                }
-                                if !found {
+                                    if !found {
+                                        return Err(Error::No(ENOENT));
+                                    }
+                                } else {
                                     return Err(Error::No(ENOENT));
                                 }
                             } else {
                                 return Err(Error::No(ENOENT));
                             }
-                        } else {
-                            return Err(Error::No(ENOENT));
                         }
                     }
                 }
@@ -311,7 +344,11 @@ impl Filesystem for NinepServer {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
                     let mut result = 1u64;
-                    if let Ok(conn) = db::init_db() {
+                    if last == ".Trash" {
+                        result = TRASH_QID.path;
+                    } else if last == ".Trash-1000" {
+                        result = TRASH_UID_QID.path;
+                    } else if let Ok(conn) = db::init_db() {
                         if let Ok(tags) = db::get_all_tags(&conn) {
                             for (id, name, _) in tags.iter() {
                                 if name == &last {
