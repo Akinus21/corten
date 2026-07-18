@@ -256,6 +256,9 @@ impl Filesystem for NinepServer {
                         } else if name == ".Trash-1000" {
                             path = child_path;
                             wqids.push(TRASH_UID_QID);
+                        } else if name == "1000" && path == PathBuf::from("/.Trash") {
+                            path = child_path;
+                            wqids.push(TRASH_UID_QID);
                         } else {
                             let tag_name = child_path.file_name()
                                 .map(|n| n.to_string_lossy().to_string())
@@ -339,6 +342,12 @@ impl Filesystem for NinepServer {
             let path_value = if is_dir {
                 if path == PathBuf::from("/") {
                     1u64
+                } else if path == PathBuf::from("/.Trash") {
+                    TRASH_QID.path
+                } else if path == PathBuf::from("/.Trash-1000") {
+                    TRASH_UID_QID.path
+                } else if path == PathBuf::from("/.Trash/1000") {
+                    TRASH_UID_QID.path
                 } else {
                     let last = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
@@ -348,12 +357,19 @@ impl Filesystem for NinepServer {
                         result = TRASH_QID.path;
                     } else if last == ".Trash-1000" {
                         result = TRASH_UID_QID.path;
-                    } else if let Ok(conn) = db::init_db() {
-                        if let Ok(tags) = db::get_all_tags(&conn) {
-                            for (id, name, _) in tags.iter() {
-                                if name == &last {
-                                    result = 100 + (*id as u64);
-                                    break;
+                    } else {
+                        let in_trash = path.parent()
+                            .map(|p| p.to_string_lossy().as_ref() == "/.Trash")
+                            .unwrap_or(false);
+                        if in_trash && last == "1000" {
+                            result = TRASH_UID_QID.path;
+                        } else if let Ok(conn) = db::init_db() {
+                            if let Ok(tags) = db::get_all_tags(&conn) {
+                                for (id, name, _) in tags.iter() {
+                                    if name == &last {
+                                        result = 100 + (*id as u64);
+                                        break;
+                                    }
                                 }
                             }
                         }
@@ -401,7 +417,20 @@ impl Filesystem for NinepServer {
                 ctime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
             };
             Ok(FCall::RGetAttr {
-                valid: GetAttrMask::MODE.union(GetAttrMask::NLINK).union(GetAttrMask::UID).union(GetAttrMask::GID).union(GetAttrMask::RDEV).union(GetAttrMask::ATIME).union(GetAttrMask::MTIME).union(GetAttrMask::CTIME).union(GetAttrMask::INO).union(GetAttrMask::SIZE).union(GetAttrMask::BLOCKS),
+                valid: GetAttrMask::MODE
+                    .union(GetAttrMask::NLINK)
+                    .union(GetAttrMask::UID)
+                    .union(GetAttrMask::GID)
+                    .union(GetAttrMask::RDEV)
+                    .union(GetAttrMask::ATIME)
+                    .union(GetAttrMask::MTIME)
+                    .union(GetAttrMask::CTIME)
+                    .union(GetAttrMask::INO)
+                    .union(GetAttrMask::SIZE)
+                    .union(GetAttrMask::BLOCKS)
+                    .union(GetAttrMask::BTIME)
+                    .union(GetAttrMask::GEN)
+                    .union(GetAttrMask::DATA_VERSION),
                 qid,
                 stat,
             })
