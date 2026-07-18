@@ -123,6 +123,35 @@ To set up this pipeline in a new repo:
 
 ---
 
+## ⚠️ CRITICAL: Wait for CI Reports, Do NOT Poll
+
+**The CI workflow reports its own completion.** It posts a message to the
+opencode session when verify/orchestrate finishes (success or failure).
+**Do not poll the Forgejo Actions API in a loop waiting for completion.**
+
+- ❌ Wrong: a `for i in $(seq 1 60); do curl ...; sleep 15; done` loop
+  checking `actions/runs/N` status
+- ✅ Right: push the code, then **stop and wait**. The CI will tell you
+  when it's done via a session message.
+
+If the report doesn't arrive after a reasonable time (or you need to
+investigate *why* a report was missed), use a single API call to check
+status — but do not run a polling loop. Polling wastes compute, floods
+the Forgejo API, and the API's `running` state is unreliable anyway
+(workflows often show `running` long after the report script has fired
+because the Forgejo server doesn't immediately update the cached state).
+
+**Work pattern after pushing to `devops` or `main`:**
+1. `git push` your changes.
+2. Do nothing. Wait for the user / CI to send a session message.
+3. When the report arrives, act on it (merge to main, install, test,
+   or fix).
+
+The same applies to issue/comment triggers — the workflow reports;
+you do not poll.
+
+---
+
 ## Architecture Overview
 
 The CI pipeline consists of:
@@ -428,16 +457,21 @@ git push origin main
 
 ## CI Troubleshooting
 
-### Querying Workflow Status via API
+### When CI Reports Are Missing
 
-When debugging CI issues, poll the Forgejo API to check workflow run status:
+If a CI run completes but you never received the report, **make a single
+status check**, not a polling loop:
 
 ```bash
 curl -s -H "Authorization: token $GITHUB_TOKEN" \
-  "$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/actions/runs?per_page=5"
+  "$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/actions/runs/<id>"
 ```
 
-Key insight: A workflow run may show `running`, `success`, `failure`, or `cancelled`. If a workflow shows `success` but you never received a report, investigate why the report step was skipped (check `continue-on-error` settings or step ordering).
+A workflow run may show `running`, `success`, `failure`, or `cancelled`.
+**Do not loop on this.** If the run is `success` and no report arrived,
+investigate why the report step was skipped (check `continue-on-error`
+settings or step ordering). The session-title retry pattern in the report
+script handles the common "session not yet visible" race.
 
 ### Debug Output Strategy
 
