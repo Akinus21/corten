@@ -69,8 +69,7 @@ impl NinepServer {
 
         if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
-                let mut real_offset = 5u64;
-                for (id, tag_name, _) in tags.iter() {
+                for (i, (id, tag_name, _)) in tags.iter().enumerate() {
                     if !tag_name.contains('/') && !tag_name.contains(".Trash") {
                         entries.push(DirEntry {
                             qid: QId {
@@ -78,11 +77,10 @@ impl NinepServer {
                                 version: 1,
                                 path: 100 + (*id as u64),
                             },
-                            offset: real_offset,
+                            offset: (i + 5) as u64,
                             typ: 4,
                             name: tag_name.clone(),
                         });
-                        real_offset += 1;
                     }
                 }
             }
@@ -390,7 +388,7 @@ impl Filesystem for NinepServer {
                 if path == PathBuf::from("/") {
                     let entries = Self::list_root_entries_sync();
                     let child_count = entries.len().saturating_sub(2);
-                    ((child_count + 2) as u64, 0u64)
+                    ((child_count + 3).max(4) as u64, 0u64)
                 } else {
                     (2u64, 0u64)
                 }
@@ -411,7 +409,7 @@ impl Filesystem for NinepServer {
                 rdev: 0,
                 size,
                 blksize: 4096,
-                blocks: if is_dir { 1 } else { 0 },
+                blocks: 0,
                 atime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
                 mtime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
                 ctime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
