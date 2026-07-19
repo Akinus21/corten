@@ -2,6 +2,7 @@ mod ai;
 mod commands;
 mod db;
 mod ingest;
+mod logging;
 mod models;
 mod mcp;
 mod suggest;
@@ -16,6 +17,14 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("");
 
+    // Most commands want a fresh log file. Read-only / introspection
+    // commands (help, logs) skip the rotation so they can show history
+    // accumulated by other commands.
+    let should_init = !matches!(cmd, "--help" | "-h" | "help" | "" | "logs");
+    if should_init {
+        logging::init();
+    }
+
     match cmd {
         "--help" | "-h" | "help" | "" => {
             println!("corten 0.0.1");
@@ -29,6 +38,11 @@ fn main() {
             println!("               Note: requires sudo (superuser) for mount");
             println!("  unmount      Unmount the corten filesystem");
             println!("               Usage: corten unmount [mountpoint] (default: /mnt/corten)");
+            println!("  upgrade      Update Homebrew and upgrade corten to the latest version");
+            println!("               Equivalent to: brew update && brew upgrade corten");
+            println!("  logs         View corten system logs");
+            println!("               Usage: corten logs [level]");
+            println!("               Level: DEBUG | INFO (default) | WARN | ERROR");
             println!("  daemon       Start the daemon (filewatcher, AI recommendations)");
             println!("  suggest      Prompt corten for label suggestions");
             println!("               Usage: corten suggest [path]");
@@ -58,7 +72,7 @@ fn main() {
             {
                 let is_root = unsafe { libc::geteuid() } == 0;
                 let foreground = args.get(2).map(|s| s.as_str()) == Some("--foreground");
-                
+
                 if foreground {
                     if !is_root {
                         eprintln!("--foreground requires root privileges");
@@ -72,8 +86,9 @@ fn main() {
                     });
                     return;
                 }
-                
+
                 if !is_root {
+                    logging::warn("corten mount invoked without root, will re-exec via sudo");
                     let exe = std::env::current_exe().unwrap();
                     let result = std::process::Command::new("sudo")
                         .arg(&exe)
@@ -84,6 +99,7 @@ fn main() {
                     if let Ok(mut child) = result {
                         std::process::exit(child.wait().map(|s| s.code().unwrap_or(1)).unwrap_or(1));
                     } else {
+                        logging::error("failed to re-exec corten via sudo");
                         eprintln!("Failed to re-exec corten via sudo. Is sudo installed?");
                         eprintln!("Mount requires root. Either run as root, install sudo, or run: sudo corten mount {}", args.get(2).cloned().unwrap_or_default());
                         std::process::exit(1);
@@ -98,6 +114,7 @@ fn main() {
                 } else {
                     mountpoint_arg.to_string()
                 };
+                logging::info(&format!("corten mount requested at {}", mountpoint));
 
                 if !std::path::Path::new(&mountpoint).exists() {
                     eprintln!("Mount point '{}' does not exist. Creating...", mountpoint);
@@ -106,6 +123,7 @@ fn main() {
                 }
 
                 if let Some(name) = commands::port_listeners_process_name() {
+                    logging::error(&format!("port {} already in use by {}", commands::NINEP_PORT, name));
                     eprintln!("Port {} is already in use by '{}'. Stop that process or change NINEP_PORT.", commands::NINEP_PORT, name);
                     std::process::exit(1);
                 }
@@ -343,6 +361,63 @@ fn main() {
             tokio::runtime::Runtime::new()
                 .unwrap()
                 .block_on(commands::cmd_mcp(port));
+        }
+        "upgrade" => {
+            logging::info("corten upgrade: starting brew update && brew upgrade corten");
+            let updater = std::process::Command::new("brew")
+                .arg("update")
+                .status();
+            match updater {
+                Ok(s) if s.success() => {
+                    logging::info("brew update completed");
+                }
+                Ok(s) => {
+                    logging::error(&format!("brew update exited with {:?}", s.code()));
+                    eprintln!("brew update failed (exit {:?})", s.code());
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    logging::error(&format!("brew update could not be run: {}", e));
+                    eprintln!("Could not run brew: {}. Is brew installed?", e);
+                    std::process::exit(1);
+                }
+            }
+
+            let upgrader = std::process::Command::new("brew")
+                .arg("upgrade")
+                .arg("corten")
+                .status();
+            match upgrader {
+                Ok(s) if s.success() => {
+                    logging::info("brew upgrade corten completed");
+                    println!("corten upgrade complete. Run 'corten mount' to start using the new version.");
+                }
+                Ok(s) => {
+                    logging::error(&format!("brew upgrade corten exited with {:?}", s.code()));
+                    eprintln!("brew upgrade corten failed (exit {:?})", s.code());
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    logging::error(&format!("brew upgrade corten could not be run: {}", e));
+                    eprintln!("Could not run brew: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "logs" => {
+            // corten logs [level]
+            let level_arg = args.get(2).map(|s| s.as_str()).unwrap_or("INFO");
+            let level = logging::Level::parse(level_arg).unwrap_or_else(|| {
+                eprintln!(
+                    "Unknown level '{}'. Use DEBUG, INFO, WARN, or ERROR. Defaulting to INFO.",
+                    level_arg
+                );
+                logging::Level::Info
+            });
+            // Skip init() here: we don't want this invocation's startup
+            // line to wipe the file we're about to read. Just read the
+            // existing log directly.
+            logging::view(level);
         }
         _ => {
             println!("corten: unknown command '{}'. See 'corten help'.", cmd);
