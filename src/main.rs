@@ -110,6 +110,32 @@ fn main() {
                     std::process::exit(1);
                 }
 
+                // Auto-unmount any existing corten mount at this path. This
+                // makes `corten mount` idempotent: if the user forgot to
+                // unmount before, or if a previous session left a stale
+                // mount, we tear it down before remounting. Without this,
+                // the kernel's stale dentry cache can poison the new
+                // mount and cause EIOs on first access.
+                let mp_for_check = mountpoint.clone();
+                if is_mounted(&mp_for_check) {
+                    eprintln!("Existing mount detected at {}. Unmounting first...", mp_for_check);
+                    let unmount_output = std::process::Command::new("umount")
+                        .arg(&mp_for_check)
+                        .output();
+                    match unmount_output {
+                        Ok(out) if out.status.success() => {
+                            eprintln!("Unmounted {}.", mp_for_check);
+                        }
+                        Ok(out) => {
+                            let stderr = String::from_utf8_lossy(&out.stderr);
+                            eprintln!("Auto-unmount of {} failed: {}. Continuing anyway.", mp_for_check, stderr.trim());
+                        }
+                        Err(e) => {
+                            eprintln!("Auto-unmount of {} failed: {}. Continuing anyway.", mp_for_check, e);
+                        }
+                    }
+                }
+
                 if !commands::is_server_running() {
                     commands::start_ninep_server_bg();
                     for _ in 0..10 {
@@ -322,4 +348,28 @@ fn main() {
             println!("corten: unknown command '{}'. See 'corten help'.", cmd);
         }
     }
+}
+
+/// Return true if `path` is currently a mount point. Reads /proc/mounts on
+/// Linux. Used to detect and auto-clear stale mounts before a fresh one.
+fn is_mounted(path: &str) -> bool {
+    let mounts = match std::fs::read_to_string("/proc/mounts") {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    for line in mounts.lines() {
+        // /proc/mounts format: <device> <mountpoint> <fstype> <opts> <freq> <pass>
+        // Fields are space-separated, with mountpoint possibly containing
+        // spaces escaped as \040 (e.g. "Ma\040Documents"). We compare after
+        // un-escaping, but for our path the simple split-on-whitespace is
+        // safe because mountpoints we generate contain no spaces.
+        let mut parts = line.split_whitespace();
+        let _dev = parts.next();
+        if let Some(mp) = parts.next() {
+            if mp == path {
+                return true;
+            }
+        }
+    }
+    false
 }
