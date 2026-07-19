@@ -389,7 +389,10 @@ impl Filesystem for NinepServer {
                     .union(GetAttrMask::CTIME)
                     .union(GetAttrMask::INO)
                     .union(GetAttrMask::SIZE)
-                    .union(GetAttrMask::BLOCKS),
+                    .union(GetAttrMask::BLOCKS)
+                    .union(GetAttrMask::BTIME)
+                    .union(GetAttrMask::GEN)
+                    .union(GetAttrMask::DATA_VERSION),
                 qid,
                 stat,
             })
