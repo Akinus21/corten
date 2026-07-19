@@ -584,6 +584,8 @@ enum_from_primitive! {
         RFlush,
         TWalk           = 110,
         RWalk,
+        TLookup         = 124,
+        RLookup         = 125,
         //TOpen           = 112,
         //ROpen,
         //TCreate         = 114,
@@ -640,6 +642,7 @@ impl MsgType {
                 | RAttach
                 | RFlush
                 | RWalk
+                | RLookup
                 | RRead
                 | RWrite
                 | RClunk
@@ -700,6 +703,8 @@ impl<'a> From<&'a FCall> for MsgType {
             FCall::RFlush => MsgType::RFlush,
             FCall::TWalk { .. } => MsgType::TWalk,
             FCall::RWalk { .. } => MsgType::RWalk,
+            FCall::TLookup { .. } => MsgType::TLookup,
+            FCall::RLookup { .. } => MsgType::RLookup,
             FCall::TRead { .. } => MsgType::TRead,
             FCall::RRead { .. } => MsgType::RRead,
             FCall::TWrite { .. } => MsgType::TWrite,
@@ -904,6 +909,14 @@ pub enum FCall {
     RWalk {
         wqids: Vec<QId>,
     },
+    TLookup {
+        fid: u32,
+        newfid: u32,
+        name: String,
+    },
+    RLookup {
+        qid: QId,
+    },
     TRead {
         fid: u32,
         offset: u64,
@@ -973,6 +986,7 @@ impl FCall {
             FCall::TUnlinkAt { dirfd, .. } => vec![dirfd],
             FCall::TAttach { afid, .. } if afid != NOFID => vec![afid],
             FCall::TWalk { fid, .. } => vec![fid],
+            FCall::TLookup { fid, .. } => vec![fid],
             FCall::TRead { fid, .. } => vec![fid],
             FCall::TWrite { fid, .. } => vec![fid],
             FCall::TClunk { fid, .. } => vec![fid],
@@ -988,6 +1002,7 @@ impl FCall {
             FCall::TAuth { afid, .. } => Some(afid),
             FCall::TAttach { fid, .. } => Some(fid),
             FCall::TWalk { newfid, .. } => Some(newfid),
+            FCall::TLookup { newfid, .. } => Some(newfid),
             _ => None,
         }
     }
@@ -1004,6 +1019,7 @@ impl FCall {
             FCall::RAuth { aqid } => vec![aqid],
             FCall::RAttach { qid } => vec![qid],
             FCall::RWalk { ref wqids } => wqids.clone(),
+            FCall::RLookup { qid } => vec![qid],
             _ => Vec::new(),
         }
     }

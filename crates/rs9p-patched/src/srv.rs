@@ -281,8 +281,7 @@ pub trait Filesystem: Send {
 
     /// Get file attributes (9P2000.L).
     ///
-    /// Returns metadata about the file such as mode, size, timestamps, owner, etc.
-    /// This is a core operation that must be implemented for most filesystems.
+    /// Returns metadata about the file such as mode, size, timestamps, owner, etc.    /// This is a core operation that must be implemented for most filesystems.
     ///
     /// # Arguments
     /// * `fid` - The file fid to get attributes for
@@ -588,6 +587,30 @@ pub trait Filesystem: Send {
         Err(error::Error::No(EOPNOTSUPP))
     }
 
+    /// Look up a single path component (9P2000.L).
+    ///
+    /// Resolves one name under the directory represented by `fid`, attaching
+    /// the result to `newfid`. The Linux 9P client uses TLookup for path
+    /// component resolution during d_revalidate, even when full TWalk would
+    /// suffice. Implementations that lack this will see EIO on first directory
+    /// access from the kernel.
+    ///
+    /// # Arguments
+    /// * `fid` - The directory fid to look up under
+    /// * `newfid` - The new fid that will represent the resolved name
+    /// * `name` - The path component to resolve
+    ///
+    /// # Returns
+    /// `FCall::RLookup` containing the qid of the resolved name, or an error.
+    async fn rlookup(
+        &self,
+        _fid: &FId<Self::FId>,
+        _new: &FId<Self::FId>,
+        _name: &str,
+    ) -> Result<FCall> {
+        Err(error::Error::No(EOPNOTSUPP))
+    }
+
     /// Read data from a file (9P2000).
     ///
     /// Reads data from the file represented by the fid at the specified offset.
@@ -718,6 +741,7 @@ where
             TVersion { ref msize, ref version }                                 => fs.rversion(*msize, version),
             TFlush { oldtag: _ }                                                => fs.rflush(None),
             TWalk { fid, newfid: _, ref wnames }                                => fs.rwalk(get_fid(&fid)?, get_newfid()?, wnames),
+            TLookup { fid, newfid: _, ref name }                                 => fs.rlookup(get_fid(&fid)?, get_newfid()?, name),
             TRead { fid, ref offset, ref count }                                => fs.rread(get_fid(&fid)?, *offset, *count),
             TWrite { fid, ref offset, ref data }                                => fs.rwrite(get_fid(&fid)?, *offset, data),
             TClunk { fid }                                                      => fs.rclunk(get_fid(&fid)?),
