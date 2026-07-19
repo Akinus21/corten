@@ -15,9 +15,10 @@ use {
     futures::{sink::SinkExt, FutureExt},
     std::{
         collections::HashMap,
+        io::Write,
         panic::AssertUnwindSafe,
         path::{Path, PathBuf},
-        sync::Arc,
+        sync::{Arc, OnceLock},
     },
     tokio::{
         io::{AsyncRead, AsyncWrite},
@@ -28,6 +29,28 @@ use {
     tokio_util::codec::length_delimited::LengthDelimitedCodec,
     tracing::{debug, error, info},
 };
+
+/// Log path for the 9P server trace. Set by `CORTEN_9P_LOG` env var,
+/// default `/tmp/corten-9p.log`. Disabled by `CORTEN_9P_LOG=off`.
+fn log_to_file(line: &str) {
+    static PATH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let path = PATH.get_or_init(|| {
+        let env = std::env::var("CORTEN_9P_LOG").unwrap_or_else(|_| "/tmp/corten-9p.log".to_string());
+        if env.eq_ignore_ascii_case("off") {
+            return None;
+        }
+        Some(std::path::PathBuf::from(env))
+    });
+    if let Some(p) = path {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+        {
+            let _ = writeln!(f, "{}", line);
+        }
+    }
+}
 
 /// Represents a fid of clients holding associated `Filesystem::FId`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -706,6 +729,7 @@ where
     };
 
     eprintln!("rs9p: dispatch returning {:?} for {:?}", response, MsgType::from(&msg.body));
+    log_to_file(&format!("rs9p: dispatch returning {:?} for {:?}", response, MsgType::from(&msg.body)));
 
     /* Drop the fid which the TClunk contains */
     if let TClunk { fid } = msg.body {
@@ -749,19 +773,23 @@ where
             Ok(b) => b,
             Err(e) => {
                 eprintln!("rs9p: framedread error: {:?}", e);
+                log_to_file(&format!("rs9p: framedread error: {:?}", e));
                 return Err(e.into());
             }
         };
         eprintln!("rs9p: got frame of {} bytes", bytes.len());
+        log_to_file(&format!("rs9p: got frame of {} bytes", bytes.len()));
 
         let msg = match serialize::read_msg(&mut bytes.reader()) {
             Ok(m) => m,
             Err(e) => {
                 eprintln!("rs9p: read_msg error: {:?}, skipping frame", e);
+                log_to_file(&format!("rs9p: read_msg error: {:?}, skipping frame", e));
                 continue;
             }
         };
         eprintln!("rs9p: received message: {:?}", msg);
+        log_to_file(&format!("rs9p: received message: {:?}", msg));
         debug!("\t← {:?}", msg);
 
         let fids = fsfids.clone();
@@ -776,6 +804,7 @@ where
                 Ok(result) => result.unwrap_or_else(|e| {
                     error!("{:?}: Error: \"{}\": {:?}", MsgType::from(&msg.body), e, e);
                     eprintln!("rs9p: returning error for {:?}: {}", MsgType::from(&msg.body), e);
+                    log_to_file(&format!("rs9p: returning error for {:?}: {}", MsgType::from(&msg.body), e));
                     FCall::RlError {
                         ecode: e.errno() as u32,
                     }
@@ -790,6 +819,7 @@ where
                     };
                     let bt = std::backtrace::Backtrace::capture();
                     eprintln!("rs9p: PANIC in dispatch for {:?}: {}\nBacktrace:\n{}", MsgType::from(&msg.body), panic_msg, bt);
+                    log_to_file(&format!("rs9p: PANIC in dispatch for {:?}: {}", MsgType::from(&msg.body), panic_msg));
                     FCall::RlError { ecode: 5 }  // EIO
                 }
             };
@@ -804,23 +834,28 @@ where
                 if let Err(e) = serialize::write_msg(&mut writer, &response) {
                     error!("Failed to serialize response for tag {}: {:?}", msg.tag, e);
                     eprintln!("rs9p: failed to serialize response for tag {}: {:?}", msg.tag, e);
+                    log_to_file(&format!("rs9p: failed to serialize response for tag {}: {:?}", msg.tag, e));
                     return;
                 }
 
                 let frozen = writer.into_inner().freeze();
                 eprintln!("rs9p: sending response for tag {:?}", msg.tag);
+                log_to_file(&format!("rs9p: sending response for tag {:?}", msg.tag));
                 {
                     let mut framedwrite_locked = framedwrite.lock().await;
                     if let Err(e) = framedwrite_locked.send(frozen).await {
                         eprintln!("rs9p: failed to send response for tag {}: {:?}", msg.tag, e);
+                        log_to_file(&format!("rs9p: failed to send response for tag {}: {:?}", msg.tag, e));
                         return;
                     }
                     if let Err(e) = framedwrite_locked.flush().await {
                         eprintln!("rs9p: failed to flush response for tag {}: {:?}", msg.tag, e);
+                        log_to_file(&format!("rs9p: failed to flush response for tag {}: {:?}", msg.tag, e));
                         return;
                     }
                 }
                 eprintln!("rs9p: response sent successfully for tag {:?}", msg.tag);
+                log_to_file(&format!("rs9p: response sent successfully for tag {:?}", msg.tag));
                 debug!("\t→ {:?}", response);
             }
         });
@@ -834,12 +869,15 @@ where
     Fs: 'static + Filesystem + Send + Sync + Clone,
 {
     eprintln!("rs9p: binding TCP listener to {}", addr);
+    log_to_file(&format!("rs9p: binding TCP listener to {}", addr));
     let listener = TcpListener::bind(addr).await?;
     eprintln!("rs9p: TCP listener bound successfully");
+    log_to_file("rs9p: TCP listener bound successfully");
 
     loop {
         let (stream, peer) = listener.accept().await?;
         eprintln!("rs9p: accepted connection from {:?}", peer);
+        log_to_file(&format!("rs9p: accepted connection from {:?}", peer));
         debug!("accepted: {:?}", peer);
 
         let fs = filesystem.clone();
