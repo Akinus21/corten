@@ -55,7 +55,7 @@ impl Level {
 
 static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
 
-fn log_path() -> PathBuf {
+pub fn log_path() -> PathBuf {
     LOG_PATH
         .get_or_init(|| {
             let home = crate::ai::config::get_real_home_dir();

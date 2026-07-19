@@ -30,8 +30,13 @@ use {
     tracing::{debug, error, info},
 };
 
-/// Log path for the 9P server trace. Set by `CORTEN_9P_LOG` env var,
-/// default `/tmp/corten-9p.log`. Disabled by `CORTEN_9P_LOG=off`.
+/// Log path for the 9P server trace.
+///
+/// Resolution order:
+/// 1. `CORTEN_9P_LOG` env var (set by the parent `corten mount` process
+///    so the 9P server child and the parent share one log file)
+/// 2. `/tmp/corten-9p.log` (legacy fallback when run standalone)
+/// 3. Disabled by `CORTEN_9P_LOG=off`
 fn log_to_file(line: &str) {
     static PATH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     let path = PATH.get_or_init(|| {
@@ -47,7 +52,10 @@ fn log_to_file(line: &str) {
             .append(true)
             .open(p)
         {
-            let _ = writeln!(f, "{}", line);
+            // Use a short prefix so 9P-server lines are easy to
+            // distinguish from the parent corten process's log lines
+            // in the shared file.
+            let _ = writeln!(f, "[9p] {}", line);
         }
     }
 }

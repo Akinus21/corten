@@ -188,6 +188,15 @@ pub fn start_ninep_server_bg() {
 
     std::thread::sleep(std::time::Duration::from_millis(500));
 
+    // Compute the log path once and pass it to the 9P server child so
+    // that all 9P protocol trace output goes to the same file the user
+    // reads with `corten logs`. This way the 9P server's events are
+    // visible alongside the parent process's events.
+    let ninep_log = crate::logging::log_path().to_string_lossy().to_string();
+    let mk_cmd = |cmd: &mut std::process::Command| {
+        cmd.env("CORTEN_9P_LOG", &ninep_log);
+    };
+
     let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
         if let Some(home) = get_user_home(&sudo_user) {
             let mut cmd = std::process::Command::new("sudo");
@@ -197,16 +206,19 @@ pub fn start_ninep_server_bg() {
                 .arg("ninep-server")
                 .arg("--db-path")
                 .arg(db::get_db_path().to_string_lossy().as_ref());
+            mk_cmd(&mut cmd);
             cmd.spawn()
         } else {
-            std::process::Command::new(&exe)
-                .arg("ninep-server")
-                .spawn()
+            let mut cmd = std::process::Command::new(&exe);
+            cmd.arg("ninep-server");
+            mk_cmd(&mut cmd);
+            cmd.spawn()
         }
     } else {
-        std::process::Command::new(&exe)
-            .arg("ninep-server")
-            .spawn()
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg("ninep-server");
+        mk_cmd(&mut cmd);
+        cmd.spawn()
     };
 
     match child {
