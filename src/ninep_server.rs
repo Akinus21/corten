@@ -226,73 +226,37 @@ impl Filesystem for NinepServer {
         Box::pin(async move {
             let mut path = path;
             let mut wqids = Vec::new();
-            
-            for name in &wnames {
-                match name.as_str() {
-                    "." => {
-                        wqids.push(if path == PathBuf::from("/") {
-                            ROOT_QID
-                        } else {
-                            QId { typ: QIdType::DIR, version: 1, path: 1 }
-                        });
-                    }
-                    ".." => {
-                        if path != PathBuf::from("/") {
-                            path.pop();
-                        }
-                        wqids.push(if path == PathBuf::from("/") {
-                            ROOT_QID
-                        } else {
-                            QId { typ: QIdType::DIR, version: 1, path: 1 }
-                        });
-                    }
-                    _ => {
-                        let child_path = path.join(name);
-                        if name == ".Trash" {
-                            path = child_path;
-                            wqids.push(TRASH_QID);
-                        } else if name == ".Trash-1000" {
-                            path = child_path;
-                            wqids.push(TRASH_UID_QID);
-                        } else if name == "1000" && path == PathBuf::from("/.Trash") {
-                            path = child_path;
-                            wqids.push(TRASH_UID_QID);
-                        } else {
-                            let tag_name = child_path.file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_default();
 
-                            if let Ok(conn) = db::init_db() {
-                                if let Ok(tags) = db::get_all_tags(&conn) {
-                                    let mut found = false;
-                                    for (id, tag, _) in tags.iter() {
-                                        if tag == &tag_name {
-                                            path = child_path;
-                                            wqids.push(QId {
-                                                typ: QIdType::DIR,
-                                                version: 1,
-                                                path: 100 + (*id as u64),
-                                            });
-                                            found = true;
-                                            break;
-                                        }
-                                    }
-                                    if !found {
-                                        return Err(Error::No(ENOENT));
-                                    }
-                                } else {
-                                    return Err(Error::No(ENOENT));
-                                }
-                            } else {
-                                return Err(Error::No(ENOENT));
-                            }
-                        }
-                    }
-                }
+            for name in &wnames {
+                let (new_path, qid) = resolve_one(&path, name)?;
+                path = new_path;
+                wqids.push(qid);
             }
 
             *newfid.aux.lock().unwrap() = path;
             Ok(FCall::RWalk { wqids })
+        })
+    }
+
+    fn rlookup<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        fid: &'life1 FId<Self::FId>,
+        newfid: &'life2 FId<Self::FId>,
+        name: &'life3 str,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+    {
+        let path = fid.aux.lock().unwrap().clone();
+        let name = name.to_string();
+        Box::pin(async move {
+            let (new_path, qid) = resolve_one(&path, &name)?;
+            *newfid.aux.lock().unwrap() = new_path;
+            Ok(FCall::RLookup { qid })
         })
     }
 
@@ -603,6 +567,68 @@ impl Filesystem for NinepServer {
         'life2: 'async_trait,
     {
         Box::pin(async move { Err(Error::No(ENOENT)) })
+    }
+}
+
+/// Resolve a single name under `path`, returning the new path and the qid
+/// for the resolved component. Used by both rwalk (for each wname) and
+/// rlookup (for the single name). Mirrors the XDG-trash aware logic that
+/// used to live inline in rwalk.
+fn resolve_one(path: &PathBuf, name: &str) -> std::result::Result<(PathBuf, QId), Error> {
+    match name {
+        "." => Ok((
+            path.clone(),
+            if *path == PathBuf::from("/") {
+                ROOT_QID
+            } else {
+                QId { typ: QIdType::DIR, version: 1, path: 1 }
+            },
+        )),
+        ".." => {
+            let mut new_path = path.clone();
+            if new_path != PathBuf::from("/") {
+                new_path.pop();
+            }
+            let qid = if new_path == PathBuf::from("/") {
+                ROOT_QID
+            } else {
+                QId { typ: QIdType::DIR, version: 1, path: 1 }
+            };
+            Ok((new_path, qid))
+        }
+        _ => {
+            let child_path = path.join(name);
+            if name == ".Trash" {
+                Ok((child_path, TRASH_QID))
+            } else if name == ".Trash-1000" {
+                Ok((child_path, TRASH_UID_QID))
+            } else if name == "1000" && *path == PathBuf::from("/.Trash") {
+                Ok((child_path, TRASH_UID_QID))
+            } else {
+                let tag_name = child_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+
+                if let Ok(conn) = db::init_db() {
+                    if let Ok(tags) = db::get_all_tags(&conn) {
+                        for (id, tag, _) in tags.iter() {
+                            if tag == &tag_name {
+                                return Ok((
+                                    child_path,
+                                    QId {
+                                        typ: QIdType::DIR,
+                                        version: 1,
+                                        path: 100 + (*id as u64),
+                                    },
+                                ));
+                            }
+                        }
+                    }
+                }
+                Err(Error::No(ENOENT))
+            }
+        }
     }
 }
 

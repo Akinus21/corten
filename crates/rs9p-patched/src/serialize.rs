@@ -480,6 +480,12 @@ impl Encodable for Msg {
                 ref wnames,
             } => buf << fid << newfid << wnames,
             RWalk { ref wqids } => buf << wqids,
+            TLookup {
+                ref fid,
+                ref newfid,
+                ref name,
+            } => buf << fid << newfid << name,
+            RLookup { ref qid } => buf << qid,
             TRead {
                 ref fid,
                 ref offset,
@@ -860,6 +866,14 @@ impl Decodable for Msg {
             },
             Some(RWalk) => FCall::RWalk {
                 wqids: decode!(buf),
+            },
+            Some(TLookup) => FCall::TLookup {
+                fid: decode!(buf),
+                newfid: decode!(buf),
+                name: decode!(buf),
+            },
+            Some(RLookup) => FCall::RLookup {
+                qid: decode!(buf),
             },
             Some(TRead) => FCall::TRead {
                 fid: decode!(buf),
