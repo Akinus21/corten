@@ -190,12 +190,12 @@ pub fn start_ninep_server_bg() {
 
     // Compute the log path once and pass it to the 9P server child so
     // that all 9P protocol trace output goes to the same file the user
-    // reads with `corten logs`. This way the 9P server's events are
-    // visible alongside the parent process's events.
-    let ninep_log = crate::logging::log_path().to_string_lossy().to_string();
-    let mk_cmd = |cmd: &mut std::process::Command| {
-        cmd.env("CORTEN_9P_LOG", &ninep_log);
-    };
+    // reads with `corten logs`. We pass it as a CLI arg (--log) rather
+    // than an env var because `sudo` filters most environment
+    // variables when running a command as a different user, so the
+    // env var wouldn't reach the 9P server child reliably.
+    let ninep_log = crate::logging::log_path();
+    let ninep_log_str = ninep_log.to_string_lossy().to_string();
 
     let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
         if let Some(home) = get_user_home(&sudo_user) {
@@ -205,19 +205,26 @@ pub fn start_ninep_server_bg() {
                 .arg(&exe)
                 .arg("ninep-server")
                 .arg("--db-path")
-                .arg(db::get_db_path().to_string_lossy().as_ref());
-            mk_cmd(&mut cmd);
+                .arg(db::get_db_path().to_string_lossy().as_ref())
+                .arg("--log")
+                .arg(&ninep_log_str);
             cmd.spawn()
         } else {
             let mut cmd = std::process::Command::new(&exe);
-            cmd.arg("ninep-server");
-            mk_cmd(&mut cmd);
+            cmd.arg("ninep-server")
+                .arg("--db-path")
+                .arg(db::get_db_path().to_string_lossy().as_ref())
+                .arg("--log")
+                .arg(&ninep_log_str);
             cmd.spawn()
         }
     } else {
         let mut cmd = std::process::Command::new(&exe);
-        cmd.arg("ninep-server");
-        mk_cmd(&mut cmd);
+        cmd.arg("ninep-server")
+            .arg("--db-path")
+            .arg(db::get_db_path().to_string_lossy().as_ref())
+            .arg("--log")
+            .arg(&ninep_log_str);
         cmd.spawn()
     };
 
