@@ -223,9 +223,18 @@ impl Encodable for Stat {
             << &self.size
             << &self.blksize
             << &self.blocks
-            << &self.atime
-            << &self.mtime
-            << &self.ctime
+            // 9P2000.L on the wire uses u64 for each timestamp component
+            // (sec + nsec as separate u64s), not the 2x u32 "Time" struct
+            // we use internally. Emit each timestamp as its sec and nsec
+            // u64 so the kernel-side p9_stat_dotl parser lands on the
+            // correct field boundaries. Otherwise the kernel reads garbage
+            // and the mount silently fails (no error log, just EIO).
+            << &(self.atime.sec as u64)
+            << &(self.atime.nsec as u64)
+            << &(self.mtime.sec as u64)
+            << &(self.mtime.nsec as u64)
+            << &(self.ctime.sec as u64)
+            << &(self.ctime.nsec as u64)
         {
             SResult(Ok(enc)) => Ok(enc.bytes_written()),
             SResult(Err(e)) => Err(e),
@@ -383,7 +392,7 @@ impl Encodable for Msg {
                 ref valid,
                 ref qid,
                 ref stat,
-            } => buf << &valid.bits() << qid << stat << &0u64 << &0u64 << &0u64 << &0u64,
+            } => buf << &valid.bits() << qid << stat << &0u64 << &0u64 << &0u64 << &0u64 << &0u64 << &0u64,
             TSetAttr {
                 ref fid,
                 ref valid,
