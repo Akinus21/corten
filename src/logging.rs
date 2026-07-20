@@ -123,19 +123,37 @@ pub fn view(min_level: Level) {
 
     let mut shown = 0usize;
     for line in contents.lines() {
-        // line format: [ts] [LEVEL] message
-        // The level is the second whitespace-separated token, surrounded
-        // by [ and ].
-        let level_token = line.split_whitespace().nth(1);
-        let level = level_token
-            .and_then(|s| s.trim_start_matches('[').trim_end_matches(']').parse::<String>().ok())
-            .as_deref()
-            .and_then(Level::parse);
-        if let Some(lvl) = level {
-            if lvl.rank() >= min_level.rank() {
-                println!("{}", line);
-                shown += 1;
+        // Two line formats are written to this file:
+        //   1. Parent process: "[ts] [LEVEL] message"
+        //   2. 9P server child: "[9p] rs9p: message" (no timestamp, no level)
+        //
+        // For (1) we extract the level from the second whitespace token
+        // and filter by the user's requested minimum level.
+        // For (2) we always show the line (it's debug-level trace output
+        // that the user wants when they ask for `corten logs`).
+        let mut parts = line.split_whitespace();
+        let first = parts.next();
+        let second = parts.next();
+
+        let mut include = match (first, second) {
+            (Some(ts), Some(level_tok)) if ts.starts_with('[') && ts.ends_with(']') => {
+                let level_str = level_tok
+                    .trim_start_matches('[')
+                    .trim_end_matches(']');
+                match Level::parse(level_str) {
+                    Some(lvl) => lvl.rank() >= min_level.rank(),
+                    None => false,
+                }
             }
+            // 9P server lines: always show, they're trace output the
+            // user explicitly asked to see.
+            (Some(marker), _) if marker == "[9p]" => true,
+            _ => false,
+        };
+
+        if include {
+            println!("{}", line);
+            shown += 1;
         }
     }
     if shown == 0 {
