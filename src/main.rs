@@ -345,7 +345,11 @@ fn main() {
                 for i in 0..args.len() {
                     if args[i] == "--db-path" && i + 1 < args.len() {
                         std::env::set_var("CORTEN_DB_PATH", &args[i + 1]);
-                        break;
+                    } else if args[i] == "--log" && i + 1 < args.len() {
+                        // The parent corten process passes the shared log
+                        // file path here. sudo filters most env vars, so
+                        // we have to use a CLI arg to be reliable.
+                        std::env::set_var("CORTEN_9P_LOG", &args[i + 1]);
                     }
                 }
                 commands::ninep_server_main();
