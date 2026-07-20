@@ -135,8 +135,14 @@ pub fn view(min_level: Level) {
         let first = parts.next();
         let second = parts.next();
 
-        let mut include = match (first, second) {
-            (Some(ts), Some(level_tok)) if ts.starts_with('[') && ts.ends_with(']') => {
+        // The 9P server line format starts with the literal "[9p]".
+        // Check this first so the bracketed-token check below doesn't
+        // accidentally match a 9P line and try to parse "rs9p:" as a
+        // log level.
+        let mut include = if first == Some("[9p]") {
+            true
+        } else if let (Some(ts), Some(level_tok)) = (first, second) {
+            if ts.starts_with('[') && ts.ends_with(']') {
                 let level_str = level_tok
                     .trim_start_matches('[')
                     .trim_end_matches(']');
@@ -144,11 +150,11 @@ pub fn view(min_level: Level) {
                     Some(lvl) => lvl.rank() >= min_level.rank(),
                     None => false,
                 }
+            } else {
+                false
             }
-            // 9P server lines: always show, they're trace output the
-            // user explicitly asked to see.
-            (Some(marker), _) if marker == "[9p]" => true,
-            _ => false,
+        } else {
+            false
         };
 
         if include {
