@@ -15,18 +15,6 @@ const ROOT_QID: QId = QId {
     path: 1,
 };
 
-const TRASH_QID: QId = QId {
-    typ: QIdType::DIR,
-    version: 1,
-    path: 9001,
-};
-
-const TRASH_UID_QID: QId = QId {
-    typ: QIdType::DIR,
-    version: 1,
-    path: 9002,
-};
-
 use crate::commands::NINEP_PORT;
 
 pub type NinepFid = Arc<Mutex<PathBuf>>;
@@ -54,30 +42,17 @@ impl NinepServer {
             name: "..".to_string(),
         });
 
-        entries.push(DirEntry {
-            qid: TRASH_QID,
-            offset: 3,
-            typ: 4,
-            name: ".Trash".to_string(),
-        });
-        entries.push(DirEntry {
-            qid: TRASH_UID_QID,
-            offset: 4,
-            typ: 4,
-            name: ".Trash-1000".to_string(),
-        });
-
         if let Ok(conn) = db::init_db() {
             if let Ok(tags) = db::get_all_tags(&conn) {
                 for (i, (id, tag_name, _)) in tags.iter().enumerate() {
-                    if !tag_name.contains('/') && !tag_name.contains(".Trash") {
+                    if !tag_name.contains('/') {
                         entries.push(DirEntry {
                             qid: QId {
                                 typ: QIdType::DIR,
                                 version: 1,
                                 path: 100 + (*id as u64),
                             },
-                            offset: (i + 5) as u64,
+                            offset: (i + 3) as u64,
                             typ: 4,
                             name: tag_name.clone(),
                         });
@@ -300,41 +275,32 @@ impl Filesystem for NinepServer {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
             let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
-            
+
             let path_value = if is_dir {
                 if path == PathBuf::from("/") {
-                    1u64
-                } else if path == PathBuf::from("/.Trash") {
-                    TRASH_QID.path
-                } else if path == PathBuf::from("/.Trash-1000") {
-                    TRASH_UID_QID.path
-                } else if path == PathBuf::from("/.Trash/1000") {
-                    TRASH_UID_QID.path
+                    ROOT_QID.path
                 } else {
                     let last = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    let mut result = 1u64;
-                    if last == ".Trash" {
-                        result = TRASH_QID.path;
-                    } else if last == ".Trash-1000" {
-                        result = TRASH_UID_QID.path;
-                    } else {
-                        let in_trash = path.parent()
-                            .map(|p| p.to_string_lossy().as_ref() == "/.Trash")
-                            .unwrap_or(false);
-                        if in_trash && last == "1000" {
-                            result = TRASH_UID_QID.path;
-                        } else if let Ok(conn) = db::init_db() {
-                            if let Ok(tags) = db::get_all_tags(&conn) {
-                                for (id, name, _) in tags.iter() {
-                                    if name == &last {
-                                        result = 100 + (*id as u64);
-                                        break;
-                                    }
+
+                    let mut result = 0u64;
+                    if let Ok(conn) = db::init_db() {
+                        if let Ok(tags) = db::get_all_tags(&conn) {
+                            for (id, name, _) in tags.iter() {
+                                if name == &last {
+                                    result = 100 + (*id as u64);
+                                    break;
                                 }
                             }
                         }
+                    }
+                    if result == 0 {
+                        // No matching tag. Return ENOENT to the kernel so
+                        // it knows the path doesn't exist, instead of
+                        // fabricating a fake qid that would mislead
+                        // later operations.
+                        return Err(Error::No(ENOENT));
                     }
                     result
                 }
@@ -415,12 +381,30 @@ impl Filesystem for NinepServer {
     {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
-            let qid = if path == PathBuf::from("/.Trash") {
-                TRASH_QID
-            } else if path == PathBuf::from("/.Trash-1000") {
-                TRASH_UID_QID
-            } else {
+            // Determine the qid for this fid. Only return a qid if the
+            // path actually exists in the tag tree. Anything else
+            // (including ".Trash") gets ENOENT.
+            let qid = if path == PathBuf::from("/") {
                 ROOT_QID
+            } else {
+                let last = path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let mut found: Option<u64> = None;
+                if let Ok(conn) = db::init_db() {
+                    if let Ok(tags) = db::get_all_tags(&conn) {
+                        for (id, name, _) in tags.iter() {
+                            if name == &last {
+                                found = Some(100 + (*id as u64));
+                                break;
+                            }
+                        }
+                    }
+                }
+                match found {
+                    Some(id) => QId { typ: QIdType::DIR, version: 1, path: id },
+                    None => return Err(Error::No(ENOENT)),
+                }
             };
             Ok(FCall::RlOpen {
                 qid,
@@ -523,22 +507,32 @@ impl Filesystem for NinepServer {
         let path = fid.aux.lock().unwrap().clone();
         let entries = if path == PathBuf::from("/") {
             Self::list_root_entries_sync()
-        } else if path == PathBuf::from("/.Trash") {
-            let mut e = Vec::new();
-            e.push(DirEntry { qid: TRASH_QID, offset: 1, typ: 4, name: ".".to_string() });
-            e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
-            e
-        } else if path == PathBuf::from("/.Trash-1000") {
-            let mut e = Vec::new();
-            e.push(DirEntry { qid: TRASH_UID_QID, offset: 1, typ: 4, name: ".".to_string() });
-            e.push(DirEntry { qid: ROOT_QID, offset: 2, typ: 4, name: "..".to_string() });
-            e
         } else {
+            // For any non-root path, look up the tag by name. We do NOT
+            // synthesize entries for `.Trash` or any other special
+            // path - doing so gave the kernel a directory it couldn't
+            // populate, and it marked the mount as broken. If the tag
+            // doesn't exist, return an empty listing.
             let last = path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            Self::list_tag_entries_sync(&last)
+
+            // Verify the tag actually exists in the database before
+            // listing its file tags.
+            let tag_exists = if let Ok(conn) = db::init_db() {
+                db::get_all_tags(&conn)
+                    .map(|tags| tags.iter().any(|(_, n, _)| n == &last))
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+
+            if tag_exists {
+                Self::list_tag_entries_sync(&last)
+            } else {
+                Vec::new()
+            }
         };
         Box::pin(async move {
             let mut dir_data = DirEntryData::new();
@@ -579,8 +573,17 @@ impl Filesystem for NinepServer {
 
 /// Resolve a single name under `path`, returning the new path and the qid
 /// for the resolved component. Used by both rwalk (for each wname) and
-/// rlookup (for the single name). Mirrors the XDG-trash aware logic that
-/// used to live inline in rwalk.
+/// rlookup (for the single name). The resolution queries the tag
+/// database directly and is the single source of truth for what
+/// exists at each path.
+///
+/// We do NOT synthesize fake directories for `.Trash`, `.Trash-1000`,
+/// or any other special path. Doing so in the past has caused the
+/// Linux kernel's v9fs client to mark the mount as broken on first
+/// `ls`, because it received a valid qid for a non-existent
+/// directory and then failed to populate that directory during
+/// readdir or lookup. Returning ENOENT for anything that doesn't
+/// actually exist is the only correct behavior.
 fn resolve_one(path: &PathBuf, name: &str) -> std::result::Result<(PathBuf, QId), Error> {
     match name {
         "." => Ok((
@@ -605,35 +608,33 @@ fn resolve_one(path: &PathBuf, name: &str) -> std::result::Result<(PathBuf, QId)
         }
         _ => {
             let child_path = path.join(name);
-            if name == ".Trash" {
-                Ok((child_path, TRASH_QID))
-            } else if name == ".Trash-1000" {
-                Ok((child_path, TRASH_UID_QID))
-            } else if name == "1000" && *path == PathBuf::from("/.Trash") {
-                Ok((child_path, TRASH_UID_QID))
-            } else {
-                let tag_name = child_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
+            let tag_name = child_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
 
-                if let Ok(conn) = db::init_db() {
-                    if let Ok(tags) = db::get_all_tags(&conn) {
-                        for (id, tag, _) in tags.iter() {
-                            if tag == &tag_name {
-                                return Ok((
-                                    child_path,
-                                    QId {
-                                        typ: QIdType::DIR,
-                                        version: 1,
-                                        path: 100 + (*id as u64),
-                                    },
-                                ));
-                            }
+            let mut path_id: Option<u64> = None;
+            if let Ok(conn) = db::init_db() {
+                if let Ok(tags) = db::get_all_tags(&conn) {
+                    for (id, name, _) in tags.iter() {
+                        if name == &tag_name {
+                            path_id = Some(100 + (*id as u64));
+                            break;
                         }
                     }
                 }
-                Err(Error::No(ENOENT))
+            }
+
+            match path_id {
+                Some(id) => Ok((
+                    child_path,
+                    QId {
+                        typ: QIdType::DIR,
+                        version: 1,
+                        path: id,
+                    },
+                )),
+                None => Err(Error::No(ENOENT)),
             }
         }
     }
@@ -654,4 +655,88 @@ pub async fn run_server() -> std::result::Result<(), String> {
         std::fs::create_dir_all(parent).ok();
     }
     start_server(NINEP_PORT).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// `.` and `..` always resolve to the current/parent directory. These
+    /// don't depend on the tag database so they should work in any
+    /// state, including an empty database.
+    #[test]
+    fn resolve_dot_returns_current_directory() {
+        let result = resolve_one(&PathBuf::from("/"), ".").unwrap();
+        assert_eq!(result.0, PathBuf::from("/"));
+        assert_eq!(result.1.path, ROOT_QID.path);
+
+        let result = resolve_one(&PathBuf::from("/work"), ".").unwrap();
+        assert_eq!(result.0, PathBuf::from("/work"));
+        assert_eq!(result.1.path, 1);
+    }
+
+    #[test]
+    fn resolve_dotdot_pops_parent() {
+        let result = resolve_one(&PathBuf::from("/work"), "..").unwrap();
+        assert_eq!(result.0, PathBuf::from("/"));
+        assert_eq!(result.1.path, ROOT_QID.path);
+
+        // At root, ".." stays at root
+        let result = resolve_one(&PathBuf::from("/"), "..").unwrap();
+        assert_eq!(result.0, PathBuf::from("/"));
+    }
+
+    /// .Trash must return ENOENT, not a fake qid. The Linux v9fs
+    /// client relies on ENOENT to skip the XDG trash probe cleanly.
+    /// Returning a fake qid that has no underlying inode is what
+    /// caused the persistent "ls returns EIO" bug.
+    #[test]
+    fn resolve_trash_returns_enoent() {
+        let result = resolve_one(&PathBuf::from("/"), ".Trash");
+        assert!(result.is_err(), "expected .Trash to error");
+        let err = result.unwrap_err();
+        assert!(matches!(err, Error::No(ENOENT)),
+                "expected ENOENT, got {:?}", err);
+    }
+
+    #[test]
+    fn resolve_trash_uid_returns_enoent() {
+        let result = resolve_one(&PathBuf::from("/"), ".Trash-1000");
+        assert!(result.is_err(), "expected .Trash-1000 to error");
+        let err = result.unwrap_err();
+        assert!(matches!(err, Error::No(ENOENT)),
+                "expected ENOENT, got {:?}", err);
+    }
+
+    /// Walking to a nonexistent tag should return ENOENT, not a fake
+    /// qid. The empty database in this test means every name lookup
+    /// will fail.
+    #[test]
+    fn resolve_nonexistent_tag_returns_enoent() {
+        // With no DB set up in this test, get_all_tags will fail and
+        // resolve_one should fall through to Err(ENOENT).
+        let result = resolve_one(&PathBuf::from("/"), "nonexistent_tag");
+        assert!(result.is_err(), "expected nonexistent tag to error");
+        let err = result.unwrap_err();
+        assert!(matches!(err, Error::No(ENOENT)),
+                "expected ENOENT, got {:?}", err);
+    }
+
+    /// list_root_entries_sync must NOT include any `.Trash` entries.
+    /// The kernel walks the root to find tags, and a phantom
+    /// `.Trash` entry was the original source of the EIO bug.
+    #[test]
+    fn list_root_does_not_include_trash() {
+        let entries = NinepServer::list_root_entries_sync();
+        for e in &entries {
+            assert_ne!(e.name, ".Trash",
+                        "list_root_entries_sync must not include .Trash");
+            assert_ne!(e.name, ".Trash-1000",
+                        "list_root_entries_sync must not include .Trash-1000");
+        }
+        // The first two entries are always "." and "..".
+        assert_eq!(entries[0].name, ".");
+        assert_eq!(entries[1].name, "..");
+    }
 }
