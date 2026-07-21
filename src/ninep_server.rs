@@ -377,6 +377,10 @@ impl Filesystem for NinepServer {
                 atime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
                 mtime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
                 ctime: rs9p::fcall::Time { sec: now_secs, nsec: 0 },
+                btime_sec: now_secs,
+                btime_nsec: 0,
+                gen: 0,
+                data_version: 0,
             };
             Ok(FCall::RGetAttr {
                 valid: GetAttrMask::MODE

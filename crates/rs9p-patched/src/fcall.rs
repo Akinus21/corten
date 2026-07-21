@@ -381,6 +381,14 @@ pub struct Stat {
     pub mtime: Time,
     /// Time of last status change
     pub ctime: Time,
+    /// Time of creation (birth time), seconds
+    pub btime_sec: u64,
+    /// Time of creation (birth time), nanoseconds
+    pub btime_nsec: u64,
+    /// Inode generation
+    pub gen: u64,
+    /// Data version (for cache invalidation)
+    pub data_version: u64,
 }
 
 impl From<fs::Metadata> for Stat {
@@ -413,6 +421,10 @@ impl<'a> From<&'a fs::Metadata> for Stat {
                 sec: attr.ctime() as u64,
                 nsec: attr.ctime_nsec() as u64,
             },
+            btime_sec: 0,
+            btime_nsec: 0,
+            gen: 0,
+            data_version: 0,
         }
     }
 }
