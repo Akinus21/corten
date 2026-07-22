@@ -739,4 +739,15 @@ mod tests {
         assert_eq!(entries[0].name, ".");
         assert_eq!(entries[1].name, "..");
     }
+
+    // The following tests would call rgetattr/rreaddir/rlopen directly
+    // on a server instance, which requires constructing an FId with
+    // a specific aux (path). The rs9p crate's FId struct has only a
+    // public `aux` field and a private `fid` field, so the tests below
+    // would need a way to construct an FId with our NinepFid type.
+    // The integration test in the corten repo's GitHub Actions runs
+    // the actual mount and ls path against a real kernel to verify
+    // the end-to-end behavior. The unit tests here cover the lower-
+    // level logic (resolve_one and list_root_entries_sync) that
+    // those handlers delegate to.
 }
