@@ -119,6 +119,7 @@
 //! type system for memory safety. All filesystem operations are async and designed
 //! to be cancellation-safe.
 pub mod error;
+pub mod frame;
 pub mod fcall;
 pub mod serialize;
 pub mod srv;

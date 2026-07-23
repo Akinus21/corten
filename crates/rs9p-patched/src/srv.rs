@@ -26,7 +26,7 @@ use {
         sync::{Mutex, RwLock},
     },
     tokio_stream::StreamExt,
-    tokio_util::codec::length_delimited::LengthDelimitedCodec,
+    tokio_util::codec::{Decoder, Encoder, Framed, FramedRead, FramedWrite},
     tracing::{debug, error, info},
 };
 
@@ -786,18 +786,18 @@ where
     let fsfids = Arc::new(RwLock::new(HashMap::new()));
     let filesystem = Arc::new(filesystem);
 
-    let mut framedread = LengthDelimitedCodec::builder()
-        .length_field_offset(0)
-        .length_field_length(4)
-        .length_adjustment(-4)
-        .little_endian()
-        .new_read(reader);
-    let framedwrite = LengthDelimitedCodec::builder()
-        .length_field_offset(0)
-        .length_field_length(4)
-        .length_adjustment(-4)
-        .little_endian()
-        .new_write(writer);
+    // Manual frame handling: the 9P wire format is a 4-byte little-endian
+    // length followed by the body. We use a custom decoder that advances
+    // past the length field before returning the body. The body is
+    // exactly `length` bytes. We don't use the standard tokio_util
+    // LengthDelimitedCodec here because that codec delivers the body
+    // starting at offset 0 of the buffer, which would include the
+    // length field. The protocol layer would then mis-read the length
+    // as the pdu-size placeholder, the type byte as the next field,
+    // etc., shifting every subsequent read and causing the silent
+    // protocol corruption that has been making the mount EIO since day one.
+    let mut framedread = FramedRead::new(reader, crate::frame::NinePFrameDecoder);
+    let mut framedwrite = FramedWrite::new(writer, crate::frame::NinePFrameEncoder);
     let framedwrite = Arc::new(Mutex::new(framedwrite));
 
     while let Some(bytes) = framedread.next().await {
@@ -870,12 +870,12 @@ where
                     return;
                 }
 
-                let frozen = writer.into_inner().freeze();
+                let body = writer.into_inner();
                 eprintln!("rs9p: sending response for tag {:?}", msg.tag);
                 log_to_file(&format!("rs9p: sending response for tag {:?}", msg.tag));
                 {
                     let mut framedwrite_locked = framedwrite.lock().await;
-                    if let Err(e) = framedwrite_locked.send(frozen).await {
+                    if let Err(e) = framedwrite_locked.send(body).await {
                         eprintln!("rs9p: failed to send response for tag {}: {:?}", msg.tag, e);
                         log_to_file(&format!("rs9p: failed to send response for tag {}: {:?}", msg.tag, e));
                         return;
