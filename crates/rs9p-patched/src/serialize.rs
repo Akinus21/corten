@@ -340,7 +340,18 @@ impl Encodable for Msg {
         use crate::FCall::*;
 
         let typ = MsgType::from(&self.body);
-        let buf = Encoder::new(w) << &(typ as u8) << &self.tag;
+        // The wire format is: pdu_size (4 bytes, LE) + type (1) + tag (2) + args.
+        // The pdu_size placeholder here is the actual body size (the inner
+        // body is type+tag+args, which is what read_msg decodes). If we
+        // write 0 here the kernel p9pdu_finalize fixes it; if we don't
+        // include the 4-byte pdu_size prefix at all, the kernel reads
+        // shifted bytes. The rs9p crate originally omitted this prefix
+        // and the mount EIO'd because the kernel's first read of the
+        // pdu size returned 0xFF 0xFF 0x06 0x00 (= 16777472) instead
+        // of the pdu size, and every subsequent read was off by 4 bytes.
+        // We write the pdu size placeholder here; p9pdu_finalize (in the
+        // kernel) fills it with the correct body size.
+        let buf = Encoder::new(w) << &0u32 << &(typ as u8) << &self.tag;
 
         let buf = match self.body {
             // 9P2000.L
@@ -700,6 +711,19 @@ impl Decodable for Msg {
         use crate::MsgType::*;
 
         let mut buf = r;
+
+        // 9P wire format: 4-byte LE pdu size placeholder (filled in by
+        // p9pdu_finalize on the kernel side), then type (1) + tag (2) +
+        // args. The rs9p crate historically omitted the skip of the
+        // 4-byte pdu size placeholder, so read_msg interpreted the pdu
+        // size's first byte as the type byte. That caused every
+        // subsequent read to be shifted by 4 bytes and silently broke
+        // the mount. Discard the first 4 bytes of the body so the
+        // remaining body matches the kernel's read_msg expectations
+        // (type at offset 0, tag at offset 1).
+        use std::io::Read;
+        let mut throwaway = [0u8; 4];
+        let _ = buf.read_exact(&mut throwaway);
 
         let msg_type = MsgType::from_u8(decode!(buf));
         let tag = decode!(buf);
