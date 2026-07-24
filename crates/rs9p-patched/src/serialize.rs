@@ -723,7 +723,7 @@ impl Decodable for Msg {
         // (type at offset 0, tag at offset 1).
         use std::io::Read;
         let mut throwaway = [0u8; 4];
-        let _ = buf.read_exact(&mut throwaway);
+        buf.read_exact(&mut throwaway)?;
 
         let msg_type = MsgType::from_u8(decode!(buf));
         let tag = decode!(buf);
