@@ -809,8 +809,8 @@ where
                 return Err(e.into());
             }
         };
-        eprintln!("rs9p: got frame of {} bytes", bytes.len());
-        log_to_file(&format!("rs9p: got frame of {} bytes", bytes.len()));
+        eprintln!("rs9p: got frame of {} bytes: {:02x?}", bytes.len(), &bytes[..bytes.len().min(32)]);
+        log_to_file(&format!("rs9p: got frame of {} bytes: {:02x?}", bytes.len(), &bytes[..bytes.len().min(32)]));
 
         let msg = match serialize::read_msg(&mut bytes.reader()) {
             Ok(m) => m,
