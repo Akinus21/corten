@@ -811,10 +811,6 @@ where
         };
         eprintln!("rs9p: got frame of {} bytes: {:02x?}", bytes.len(), &bytes[..bytes.len().min(32)]);
         log_to_file(&format!("rs9p: got frame of {} bytes: {:02x?}", bytes.len(), &bytes[..bytes.len().min(32)]));
-        if !bytes.is_empty() {{
-            eprintln!("  body[0]={:02x} body[4]={:?}", bytes[0], bytes.get(4));
-            log_to_file(&format!("  body[0]={:02x} body[4]={:?}", bytes[0], bytes.get(4)));
-        }}
 
         let msg = match serialize::read_msg(&mut bytes.reader()) {
             Ok(m) => m,
