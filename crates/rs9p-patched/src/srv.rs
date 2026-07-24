@@ -893,6 +893,8 @@ where
         });
     }
 
+    eprintln!("rs9p: dispatch loop ended (framedread stream closed)");
+    log_to_file("rs9p: dispatch loop ended (framedread stream closed)");
     Ok(())
 }
 
