@@ -914,6 +914,15 @@ where
         log_to_file(&format!("rs9p: accepted connection from {:?}", peer));
         debug!("accepted: {:?}", peer);
 
+        // Disable Nagle's algorithm so packets are sent immediately.
+        // Without this, the kernel's 9P packets may be held up waiting
+        // for acks or until the Nagle timer fires, causing the mount
+        // to hang indefinitely.
+        if let Err(e) = stream.set_nodelay(true) {
+            eprintln!("rs9p: failed to set TCP_NODELAY: {:?}", e);
+            log_to_file(&format!("rs9p: failed to set TCP_NODELAY: {:?}", e));
+        }
+
         let fs = filesystem.clone();
         tokio::spawn(async move {
             let (readhalf, writehalf) = stream.into_split();
