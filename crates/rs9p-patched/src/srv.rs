@@ -928,7 +928,7 @@ where
         tokio::spawn(async move {
             eprintln!("rs9p: splitting stream for {}", stream_log_id);
             log_to_file(&format!("rs9p: splitting stream for {}", stream_log_id));
-            let (readhalf, writehalf) = tokio::io::split(stream);
+            let (readhalf, writehalf) = stream.into_split();
             eprintln!("rs9p: dispatch starting for {}", stream_log_id);
             log_to_file(&format!("rs9p: dispatch starting for {}", stream_log_id));
             let res = dispatch(fs, readhalf, writehalf).await;
