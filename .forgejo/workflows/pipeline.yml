@@ -89,16 +89,6 @@ jobs:
           cargo clean
           rm -rf ~/.cargo/registry/cache
 
-      - name: Build
-        run: |
-          source $HOME/.cargo/env 2>/dev/null || true
-          cargo build --release --features ninep 2>&1 | tee /tmp/build.log
-
-      - name: Test
-        run: |
-          source $HOME/.cargo/env 2>/dev/null || true
-          cargo test --release --features ninep 2>&1 | tee /tmp/test.log
-
       - name: Get version
         id: version
         run: |
@@ -123,19 +113,24 @@ jobs:
           echo "NEW_VERSION=$NEW_VERSION" >> $GITHUB_OUTPUT
           echo "Version: $NEW_VERSION"
 
-      - name: Update Cargo.toml
+      - name: Update Cargo.toml and commit BEFORE build
         run: |
           echo "Update Cargo.toml step starting"
           sed -i '/^\[package\]/,/^\[/ { s/^version = ".*"/version = "${{ steps.version.outputs.NEW_VERSION }}"/ }' Cargo.toml
           grep '^version = ' Cargo.toml
-
-      - name: Commit and tag
-        run: |
-          echo "Commit step starting"
           git add -A
           git commit -m "chore: bump version to v${{ steps.version.outputs.NEW_VERSION }}"
           git tag "v${{ steps.version.outputs.NEW_VERSION }}"
-          echo "Commit done"
+
+      - name: Build
+        run: |
+          source $HOME/.cargo/env 2>/dev/null || true
+          cargo build --release --features ninep 2>&1 | tee /tmp/build.log
+
+      - name: Test
+        run: |
+          source $HOME/.cargo/env 2>/dev/null || true
+          cargo test --release --features ninep 2>&1 | tee /tmp/test.log
 
       - name: Generate release notes
         run: |
