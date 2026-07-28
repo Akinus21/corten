@@ -132,6 +132,84 @@ jobs:
           source $HOME/.cargo/env 2>/dev/null || true
           cargo test --release --features ninep 2>&1 | tee /tmp/test.log
 
+      - name: Integration test (real kernel mount)
+        # Verify the 9P server actually works end-to-end by mounting the
+        # corten filesystem via the kernel v9fs client and verifying that
+        # seeded tag directories appear. This is the test that would have
+        # caught every wire-format bug we've debugged manually:
+        # - the pdu_size placeholder mismatch
+        # - the frame length / size field confusion
+        # - the silent frame-drop on parse failure
+        # Without this, CI only verifies cargo compiles. The actual
+        # kernel mount is what users care about.
+        run: |
+          set -e
+          source $HOME/.cargo/env 2>/dev/null || true
+          echo "Integration test: kernel 9P mount end-to-end"
+
+          # Skip gracefully if kernel 9P support is not loaded
+          if ! grep -q 9pnet /proc/filesystems 2>/dev/null && \
+             ! modprobe -q 9p 9pnet 2>/dev/null; then
+            echo "WARNING: 9P kernel module not available; skipping integration test"
+            echo "(non-fatal — build still succeeds and bottle is built)"
+            exit 0
+          fi
+
+          # Clean up any leftover corten state
+          sudo pkill -9 -f corten 2>/dev/null || true
+          sudo umount /mnt/corten 2>/dev/null || true
+          rm -rf /tmp/corten-it-db
+
+          # Seed test data in a fresh isolated database
+          export CORTEN_DB_PATH=/tmp/corten-it-db/corten.db
+          ./target/release/corten init
+          mkdir -p /tmp/corten-it-files/personal /tmp/corten-it-files/school /tmp/corten-it-files/work
+          touch /tmp/corten-it-files/personal/doc.txt /tmp/corten-it-files/school/note.txt /tmp/corten-it-files/work/project.txt
+          ./target/release/corten new-tag personal "Personal files" || true
+          ./target/release/corten new-tag school "School files" || true
+          ./target/release/corten new-tag work "Work files" || true
+          ./target/release/corten tag /tmp/corten-it-files/personal/doc.txt personal || true
+          ./target/release/corten tag /tmp/corten-it-files/school/note.txt school || true
+          ./target/release/corten tag /tmp/corten-it-files/work/project.txt work || true
+
+          # Start the 9P server in background
+          ./target/release/corten ninep-server --log /tmp/9p-it.log &
+          SERVER_PID=$!
+          sleep 1
+
+          # Mount via the kernel v9fs client
+          sudo mount -t 9p -o trans=tcp,port=9564,version=9p2000.L,access=any 127.0.0.1 /mnt/corten
+          echo "Mount succeeded. Contents of /mnt/corten:"
+          ls -la /mnt/corten
+
+          # Verify each expected tag directory is present
+          EXPECTED_TAGS="personal school work"
+          for tag in $EXPECTED_TAGS; do
+            if [ ! -d "/mnt/corten/$tag" ]; then
+              echo "FAIL: missing tag directory: /mnt/corten/$tag"
+              echo "=== 9p log ==="
+              cat /tmp/9p-it.log
+              sudo umount /mnt/corten 2>/dev/null || true
+              kill $SERVER_PID 2>/dev/null || true
+              exit 1
+            fi
+            echo "  OK /mnt/corten/$tag present"
+          done
+
+          # Verify a file inside a tag directory is accessible
+          if [ ! -f "/mnt/corten/personal/doc.txt" ]; then
+            echo "FAIL: cannot read /mnt/corten/personal/doc.txt"
+            sudo umount /mnt/corten 2>/dev/null || true
+            kill $SERVER_PID 2>/dev/null || true
+            exit 1
+          fi
+          echo "  OK /mnt/corten/personal/doc.txt readable"
+
+          # Cleanup
+          sudo umount /mnt/corten 2>/dev/null || true
+          kill $SERVER_PID 2>/dev/null || true
+          echo "Integration test passed"
+
       - name: Generate release notes
         run: |
           echo "Generate notes step starting"
