@@ -175,12 +175,39 @@ jobs:
           # Start the 9P server in background
           ./target/release/corten ninep-server --log /tmp/9p-it.log &
           SERVER_PID=$!
-          sleep 1
 
-          # Mount via the kernel v9fs client
-          sudo mount -t 9p -o trans=tcp,port=9564,version=9p2000.L,access=any 127.0.0.1 /mnt/corten
-          echo "Mount succeeded. Contents of /mnt/corten:"
-          ls -la /mnt/corten
+          # Wait for the server to actually be listening on port 9564.
+          # Don't just `sleep N` — that races. Poll until the port is open
+          # or we time out. This catches the real failure mode where the
+          # server is still starting up when mount tries to connect.
+          echo "Waiting for server to listen on port 9564..."
+          for i in $(seq 1 30); do
+            if (echo > /dev/tcp/127.0.0.1/9564) 2>/dev/null; then
+              echo "  Server listening after ${i}*100ms"
+              break
+            fi
+            sleep 0.1
+          done
+          if ! (echo > /dev/tcp/127.0.0.1/9564) 2>/dev/null; then
+            echo "FAIL: server did not start listening on port 9564 within 3s"
+            echo "=== 9p log ==="
+            cat /tmp/9p-it.log
+            kill $SERVER_PID 2>/dev/null || true
+            exit 1
+          fi
+
+          # Mount via the kernel v9fs client. Capture stderr so failures
+          # are loud instead of silent (which is what bit us when 'sleep 1'
+          # happened to be too short).
+          echo "Attempting mount..."
+          if ! sudo mount -t 9p -o trans=tcp,port=9564,version=9p2000.L,access=any 127.0.0.1 /mnt/corten 2>/tmp/mount-err.log; then
+            echo "FAIL: mount command failed:"
+            cat /tmp/mount-err.log
+            echo "=== 9p log ==="
+            cat /tmp/9p-it.log
+            kill $SERVER_PID 2>/dev/null || true
+            exit 1
+          fi
 
           # Verify each expected tag directory is present
           EXPECTED_TAGS="personal school work"
