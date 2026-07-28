@@ -924,9 +924,16 @@ where
         }
 
         let fs = filesystem.clone();
+        let stream_log_id = format!("{:?}", peer);
         tokio::spawn(async move {
-            let (readhalf, writehalf) = stream.into_split();
+            eprintln!("rs9p: splitting stream for {}", stream_log_id);
+            log_to_file(&format!("rs9p: splitting stream for {}", stream_log_id));
+            let (readhalf, writehalf) = tokio::io::split(stream);
+            eprintln!("rs9p: dispatch starting for {}", stream_log_id);
+            log_to_file(&format!("rs9p: dispatch starting for {}", stream_log_id));
             let res = dispatch(fs, readhalf, writehalf).await;
+            eprintln!("rs9p: dispatch finished for {}: {:?}", stream_log_id, res);
+            log_to_file(&format!("rs9p: dispatch finished for {}: {:?}", stream_log_id, res));
             if let Err(e) = res {
                 error!("Error: {}: {:?}", e, e);
             }
