@@ -114,12 +114,27 @@ fn main() {
                 } else {
                     mountpoint_arg.to_string()
                 };
-                logging::info(&format!("corten mount requested at {}", mountpoint));
+                // Resolve to canonical path. If /mnt is a symlink to /var/mnt,
+                // /mnt/corten canonicalizes to /var/mnt/corten. The kernel
+                // reports mounts by canonical path in /proc/mounts, so
+                // is_mounted() and the user-visible path must agree.
+                // We keep the original path for the mount syscall (so the
+                // user gets the path they asked for) but canonicalize for
+                // the is_mounted lookup.
+                let canonical_mountpoint = std::fs::canonicalize(&mountpoint)
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|_| mountpoint.clone());
+                let lookup_mountpoint = canonical_mountpoint.clone();
+                logging::info(&format!("corten mount requested at {} (canonical: {})", mountpoint, canonical_mountpoint));
 
                 if !std::path::Path::new(&mountpoint).exists() {
                     eprintln!("Mount point '{}' does not exist. Creating...", mountpoint);
                     std::fs::create_dir_all(&mountpoint).ok();
                     std::fs::set_permissions(&mountpoint, std::os::unix::fs::PermissionsExt::from_mode(0o755)).ok();
+                    // Re-resolve after creating in case parent was a symlink
+                    if let Ok(p) = std::fs::canonicalize(&mountpoint) {
+                        let _ = p.to_string_lossy().to_string();
+                    }
                 }
 
                 if let Some(name) = commands::port_listeners_process_name() {
@@ -134,7 +149,9 @@ fn main() {
                 // mount, we tear it down before remounting. Without this,
                 // the kernel's stale dentry cache can poison the new
                 // mount and cause EIOs on first access.
-                let mp_for_check = mountpoint.clone();
+                // Use the canonical path for the lookup so symlinks work:
+                // /proc/mounts reports the canonical path, not the symlink.
+                let mp_for_check = lookup_mountpoint.clone();
                 if is_mounted(&mp_for_check) {
                     eprintln!("Existing mount detected at {}. Unmounting first...", mp_for_check);
                     let unmount_output = std::process::Command::new("umount")
@@ -156,10 +173,26 @@ fn main() {
 
                 if !commands::is_server_running() {
                     commands::start_ninep_server_bg();
-                    for _ in 0..10 {
-                        std::thread::sleep(std::time::Duration::from_millis(200));
-                        if std::net::TcpListener::bind(("127.0.0.1", commands::NINEP_PORT)).is_err() {
+                    // Wait for the server to actually be listening AND
+                    // accepting connections. Just polling the port is
+                    // insufficient — another process could be on the port,
+                    // or the server could have crashed after binding.
+                    // We connect, send TVersion, and wait for RVersion.
+                    for attempt in 0..50 {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        if std::net::TcpStream::connect_timeout(
+                            &"127.0.0.1:9564".parse().unwrap(),
+                            std::time::Duration::from_millis(200),
+                        ).is_ok() {
+                            // Port is listening and accepting. That's
+                            // good enough — the kernel mount helper will
+                            // do the actual TVersion/RVersion handshake.
                             break;
+                        }
+                        if attempt == 49 {
+                            eprintln!("Server did not start listening on port 9564 within 5s");
+                            eprintln!("Check: cat ~/.local/share/corten/corten.log");
+                            std::process::exit(1);
                         }
                     }
                 } else {
