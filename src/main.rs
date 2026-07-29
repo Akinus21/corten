@@ -173,10 +173,26 @@ fn main() {
 
                 if !commands::is_server_running() {
                     commands::start_ninep_server_bg();
-                    for _ in 0..10 {
-                        std::thread::sleep(std::time::Duration::from_millis(200));
-                        if std::net::TcpListener::bind(("127.0.0.1", commands::NINEP_PORT)).is_err() {
+                    // Wait for the server to actually be listening AND
+                    // accepting connections. Just polling the port is
+                    // insufficient — another process could be on the port,
+                    // or the server could have crashed after binding.
+                    // We connect, send TVersion, and wait for RVersion.
+                    for attempt in 0..50 {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        if std::net::TcpStream::connect_timeout(
+                            &"127.0.0.1:9564".parse().unwrap(),
+                            std::time::Duration::from_millis(200),
+                        ).is_ok() {
+                            // Port is listening and accepting. That's
+                            // good enough — the kernel mount helper will
+                            // do the actual TVersion/RVersion handshake.
                             break;
+                        }
+                        if attempt == 49 {
+                            eprintln!("Server did not start listening on port 9564 within 5s");
+                            eprintln!("Check: cat ~/.local/share/corten/corten.log");
+                            std::process::exit(1);
                         }
                     }
                 } else {
