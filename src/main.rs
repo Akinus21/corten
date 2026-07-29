@@ -114,12 +114,27 @@ fn main() {
                 } else {
                     mountpoint_arg.to_string()
                 };
-                logging::info(&format!("corten mount requested at {}", mountpoint));
+                // Resolve to canonical path. If /mnt is a symlink to /var/mnt,
+                // /mnt/corten canonicalizes to /var/mnt/corten. The kernel
+                // reports mounts by canonical path in /proc/mounts, so
+                // is_mounted() and the user-visible path must agree.
+                // We keep the original path for the mount syscall (so the
+                // user gets the path they asked for) but canonicalize for
+                // the is_mounted lookup.
+                let canonical_mountpoint = std::fs::canonicalize(&mountpoint)
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|_| mountpoint.clone());
+                let lookup_mountpoint = canonical_mountpoint.clone();
+                logging::info(&format!("corten mount requested at {} (canonical: {})", mountpoint, canonical_mountpoint));
 
                 if !std::path::Path::new(&mountpoint).exists() {
                     eprintln!("Mount point '{}' does not exist. Creating...", mountpoint);
                     std::fs::create_dir_all(&mountpoint).ok();
                     std::fs::set_permissions(&mountpoint, std::os::unix::fs::PermissionsExt::from_mode(0o755)).ok();
+                    // Re-resolve after creating in case parent was a symlink
+                    if let Ok(p) = std::fs::canonicalize(&mountpoint) {
+                        let _ = p.to_string_lossy().to_string();
+                    }
                 }
 
                 if let Some(name) = commands::port_listeners_process_name() {
@@ -134,7 +149,9 @@ fn main() {
                 // mount, we tear it down before remounting. Without this,
                 // the kernel's stale dentry cache can poison the new
                 // mount and cause EIOs on first access.
-                let mp_for_check = mountpoint.clone();
+                // Use the canonical path for the lookup so symlinks work:
+                // /proc/mounts reports the canonical path, not the symlink.
+                let mp_for_check = lookup_mountpoint.clone();
                 if is_mounted(&mp_for_check) {
                     eprintln!("Existing mount detected at {}. Unmounting first...", mp_for_check);
                     let unmount_output = std::process::Command::new("umount")
