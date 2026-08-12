@@ -40,6 +40,33 @@ fn get_user_home(username: &str) -> Option<PathBuf> {
     None
 }
 
+/// Look up a username's numeric UID, needed to build `XDG_RUNTIME_DIR`
+/// / `DBUS_SESSION_BUS_ADDRESS` explicitly for `systemd-run --user`,
+/// since a bare `sudo -u` does not reliably forward those.
+fn get_user_uid(username: &str) -> Option<u32> {
+    unsafe {
+        let mut pwd: libc::passwd = std::mem::zeroed();
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let mut buf: Vec<u8> = vec![0; 8192];
+
+        let mut user_with_nul = username.as_bytes().to_vec();
+        user_with_nul.push(0);
+
+        let ret = libc::getpwnam_r(
+            user_with_nul.as_ptr() as *const libc::c_char,
+            &mut pwd,
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+            &mut result,
+        );
+
+        if ret == 0 && !result.is_null() {
+            return Some((*result).pw_uid);
+        }
+    }
+    None
+}
+
 fn get_pid_file() -> std::path::PathBuf {
     db::get_db_path().parent().unwrap_or(&std::path::PathBuf::from(".")).join("corten.pid")
 }
@@ -197,12 +224,33 @@ pub fn start_ninep_server_bg() {
     let ninep_log = crate::logging::log_path();
     let ninep_log_str = ninep_log.to_string_lossy().to_string();
 
+    // Launch via `systemd-run --user --scope` (as the target user) so
+    // the server lives in a transient scope owned by that user's
+    // persistent systemd --user manager, not in the calling login
+    // session's own scope. Plain `setsid` only detaches from the
+    // controlling terminal (protects against SIGHUP); it does NOT
+    // remove the process from its systemd-assigned session scope, and
+    // logind's default policy kills everything in that scope when the
+    // owning login session's PAM stack closes -- which is what was
+    // actually killing the server, independent of setsid. This
+    // requires `loginctl enable-linger <user>` for the user manager to
+    // stay alive independent of any active login session.
     let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
-        if let Some(home) = get_user_home(&sudo_user) {
-            let mut cmd = std::process::Command::new("setsid");
-            cmd.arg("sudo")
-                .arg("-u")
+        if let (Some(home), Some(uid)) = (get_user_home(&sudo_user), get_user_uid(&sudo_user)) {
+            let _ = &home; // home kept for parity with the original branch shape
+            let runtime_dir = format!("/run/user/{}", uid);
+            let bus_addr = format!("unix:path={}/bus", runtime_dir);
+            let mut cmd = std::process::Command::new("sudo");
+            cmd.arg("-u")
                 .arg(&sudo_user)
+                .env("XDG_RUNTIME_DIR", &runtime_dir)
+                .env("DBUS_SESSION_BUS_ADDRESS", &bus_addr)
+                .arg("systemd-run")
+                .arg("--user")
+                .arg("--scope")
+                .arg("--collect")
+                .arg("--unit=corten-ninep-server")
+                .arg("--")
                 .arg(&exe)
                 .arg("ninep-server")
                 .arg("--db-path")
