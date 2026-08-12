@@ -199,8 +199,9 @@ pub fn start_ninep_server_bg() {
 
     let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
         if let Some(home) = get_user_home(&sudo_user) {
-            let mut cmd = std::process::Command::new("sudo");
-            cmd.arg("-u")
+            let mut cmd = std::process::Command::new("setsid");
+            cmd.arg("sudo")
+                .arg("-u")
                 .arg(&sudo_user)
                 .arg(&exe)
                 .arg("ninep-server")
@@ -210,8 +211,9 @@ pub fn start_ninep_server_bg() {
                 .arg(&ninep_log_str);
             cmd.spawn()
         } else {
-            let mut cmd = std::process::Command::new(&exe);
-            cmd.arg("ninep-server")
+            let mut cmd = std::process::Command::new("setsid");
+            cmd.arg(&exe)
+                .arg("ninep-server")
                 .arg("--db-path")
                 .arg(db::get_db_path().to_string_lossy().as_ref())
                 .arg("--log")
@@ -219,8 +221,9 @@ pub fn start_ninep_server_bg() {
             cmd.spawn()
         }
     } else {
-        let mut cmd = std::process::Command::new(&exe);
-        cmd.arg("ninep-server")
+        let mut cmd = std::process::Command::new("setsid");
+        cmd.arg(&exe)
+            .arg("ninep-server")
             .arg("--db-path")
             .arg(db::get_db_path().to_string_lossy().as_ref())
             .arg("--log")

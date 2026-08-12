@@ -211,7 +211,7 @@ fn main() {
                     .env("LIBMOUNT_FORCE_MOUNT2", "always")
                     .args(&[
                         "-t", "9p",
-                        "-o", &format!("trans=tcp,port={},version=9p2000.L,access=any,nodev,nosuid", port),
+                        "-o", &format!("trans=tcp,port={},version=9p2000.L,access=any,nodev,nosuid,x-gvfs-hide", port),
                         "127.0.0.1",
                         &mountpoint,
                     ])
