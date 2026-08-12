@@ -208,6 +208,7 @@ fn main() {
 
                 let port = commands::NINEP_PORT;
                 let output = std::process::Command::new("mount")
+                    .env("LIBMOUNT_FORCE_MOUNT2", "always")
                     .args(&[
                         "-t", "9p",
                         "-o", &format!("trans=tcp,port={},version=9p2000.L,access=any,nodev,nosuid", port),
