@@ -256,6 +256,20 @@ fn write_pid_file_with_pid(pid: u32) -> std::io::Result<()> {
 
 #[cfg(feature = "ninep")]
 pub fn ninep_server_main() {
+    // Explicitly ignore SIGPIPE. Writing to a socket after the peer
+    // has reset the connection can raise SIGPIPE; its default
+    // disposition terminates the whole process instantly with no
+    // panic, no log line, and no way for our error handling to see
+    // it. Rust normally ignores SIGPIPE at startup, but this process
+    // is reached via setsid -> sudo -> corten, and we've observed
+    // exactly this failure signature (silent whole-process death,
+    // zero application-level trace) immediately after a peer-reset
+    // connection. Ignoring it here is cheap and safe even if it
+    // turns out to already be ignored.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+
     let rt = tokio::runtime::Runtime::new().unwrap();
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
