@@ -223,6 +223,7 @@ fn main() {
                     Ok(out) => {
                         if out.status.success() {
                             println!("Mounted corten at {}", mountpoint);
+                            commands::spawn_background_sync();
                         } else {
                             let stdout = String::from_utf8_lossy(&out.stdout);
                             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -293,6 +294,7 @@ fn main() {
                     Ok(out) => {
                         if out.status.success() {
                             println!("Unmounted corten from {}", mountpoint);
+                            commands::spawn_background_sync();
                         } else {
                             let stderr = String::from_utf8_lossy(&out.stderr);
                             // "not mounted" isn't a real failure for our
@@ -417,10 +419,16 @@ fn main() {
                         .block_on(commands::cmd_beams_sync());
                 }
                 Some("backfill") => commands::cmd_beams_backfill(),
+                Some("start") => commands::start_beams_timer(),
+                Some("stop") => commands::stop_beams_timer(),
+                Some("status") => commands::beams_timer_status(),
                 _ => {
-                    eprintln!("Usage: corten beams <sync|backfill>");
-                    eprintln!("  sync     - push/pull changes with the configured peer_url");
+                    eprintln!("Usage: corten beams <sync|backfill|start|stop|status>");
+                    eprintln!("  sync     - push/pull changes with the configured peer_url, right now");
                     eprintln!("  backfill - log all existing tags/files as sync events (run once per device before first sync)");
+                    eprintln!("  start    - start periodic background sync (every [beams] sync_interval_minutes)");
+                    eprintln!("  stop     - stop periodic background sync");
+                    eprintln!("  status   - show whether periodic sync is running");
                     std::process::exit(1);
                 }
             }

@@ -141,6 +141,7 @@ authelia_issuer = ""
 client_id = ""
 client_secret = ""
 audience = ""
+sync_interval_minutes = 5
 "#;
     std::fs::write(config_path, default_config)
 }
@@ -183,6 +184,12 @@ pub struct BeamsConfig {
     /// checks the token's `aud` claim against it.
     #[serde(default)]
     pub audience: String,
+    /// How often the periodic background sync timer runs, in
+    /// minutes. 0 means "use the default" (5 minutes) rather than
+    /// disabling it -- to disable periodic sync entirely, don't run
+    /// `corten beams start`.
+    #[serde(default)]
+    pub sync_interval_minutes: u32,
 }
 
 /// Load Beams configuration from ~/.config/corten/config.toml

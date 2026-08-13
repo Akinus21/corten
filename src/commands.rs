@@ -663,6 +663,88 @@ pub async fn cmd_patina_serve() {
     crate::patina::server::start_server(config.port).await;
 }
 
+const BEAMS_SERVICE_NAME: &str = "corten-beams-sync.service";
+const BEAMS_TIMER_NAME: &str = "corten-beams-sync.timer";
+
+/// Install and start a systemd --user timer that runs `corten beams
+/// sync` periodically. Like Patina, this never needs root -- it's a
+/// plain scheduled command as the invoking user.
+pub fn start_beams_timer() {
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("Could not determine corten executable path: {}", e);
+            return;
+        }
+    };
+    let config = crate::ai::config::load_beams_config();
+    if config.peer_url.is_empty() {
+        eprintln!("No peer_url configured. Set [beams] peer_url in ~/.config/corten/config.toml first.");
+        return;
+    }
+    let interval = if config.sync_interval_minutes == 0 { 5 } else { config.sync_interval_minutes };
+
+    let unit_dir = crate::ai::config::get_real_home_dir()
+        .join(".config")
+        .join("systemd")
+        .join("user");
+    if let Err(e) = std::fs::create_dir_all(&unit_dir) {
+        eprintln!("Could not create systemd user unit directory: {}", e);
+        return;
+    }
+
+    let service_contents = format!(
+        "[Unit]\nDescription=Corten Beams sync\n\n[Service]\nType=oneshot\nExecStart={} beams sync\n",
+        exe.to_string_lossy(),
+    );
+    let timer_contents = format!(
+        "[Unit]\nDescription=Run Corten Beams sync every {interval} minutes\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec={interval}min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
+        interval = interval,
+    );
+
+    if std::fs::write(unit_dir.join(BEAMS_SERVICE_NAME), service_contents).is_err()
+        || std::fs::write(unit_dir.join(BEAMS_TIMER_NAME), timer_contents).is_err()
+    {
+        eprintln!("Could not write Beams sync systemd units");
+        return;
+    }
+
+    let systemctl = |args: &[&str]| -> bool {
+        std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+
+    systemctl(&["daemon-reload"]);
+    if systemctl(&["enable", "--now", BEAMS_TIMER_NAME]) {
+        println!("Beams periodic sync started (every {} minutes).", interval);
+    } else {
+        eprintln!("Failed to start Beams sync timer. Check: systemctl --user status {}", BEAMS_TIMER_NAME);
+    }
+}
+
+pub fn stop_beams_timer() {
+    let stopped = std::process::Command::new("systemctl")
+        .args(["--user", "disable", "--now", BEAMS_TIMER_NAME])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if stopped {
+        println!("Beams periodic sync stopped.");
+    } else {
+        eprintln!("Beams sync timer was not running (or failed to stop).");
+    }
+}
+
+pub fn beams_timer_status() {
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "status", BEAMS_TIMER_NAME, "--no-pager"])
+        .status();
+}
+
 pub async fn cmd_beams_sync() {
     let config = crate::ai::config::load_beams_config();
     if config.peer_url.is_empty() {
@@ -676,6 +758,29 @@ pub async fn cmd_beams_sync() {
             std::process::exit(1);
         }
     }
+}
+
+/// Fire off `corten beams sync` as a detached background process --
+/// called after mount/unmount so a session's changes get reconciled
+/// automatically without making mount/unmount block on network
+/// reachability (which would badly hurt the offline-capable design
+/// if the peer happens to be unreachable at that moment). Only
+/// spawns if peer_url is actually configured, so devices not using
+/// Beams don't get a confusing background error on every mount.
+pub fn spawn_background_sync() {
+    let config = crate::ai::config::load_beams_config();
+    if config.peer_url.is_empty() {
+        return;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    let _ = std::process::Command::new(exe)
+        .args(["beams", "sync"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 pub fn cmd_beams_backfill() {
