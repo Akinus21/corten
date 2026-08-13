@@ -504,16 +504,17 @@ impl Filesystem for NinepServer {
     /// are accepted as a no-op rather than rejected, since this is a
     /// virtual tag filesystem with placeholder ownership, not a real
     /// POSIX filesystem with meaningful per-file permissions.
-    fn rsetattr<'life0, 'life1, 'async_trait>(
+    fn rsetattr<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         fid: &'life1 FId<Self::FId>,
         valid: SetAttrMask,
-        stat: &SetAttr,
+        stat: &'life2 SetAttr,
     ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
     where
         Self: Sync + 'async_trait,
         'life0: 'async_trait,
         'life1: 'async_trait,
+        'life2: 'async_trait,
     {
         let path = fid.aux.lock().unwrap().clone();
         let size = stat.size;
