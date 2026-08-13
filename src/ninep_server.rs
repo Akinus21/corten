@@ -608,10 +608,20 @@ fn resolve_one(path: &PathBuf, name: &str) -> std::result::Result<(PathBuf, QId)
         }
         _ => {
             let child_path = path.join(name);
+            // Tags are stored in the DB with their full hierarchical
+            // name (e.g. "school/SE5346-Sys-Arch-and-Des"), not just
+            // their last path component. Build that full name by
+            // stripping the leading "/" and joining the remaining
+            // components with "/" -- using only file_name() here
+            // matched top-level tags by coincidence (a top-level tag's
+            // name equals its own last component) but returned ENOENT
+            // for every nested walk, since the bare last-component
+            // name never matches a stored "parent/child" tag name.
             let tag_name = child_path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
+                .strip_prefix("/")
+                .unwrap_or(&child_path)
+                .to_string_lossy()
+                .to_string();
 
             let mut path_id: Option<u64> = None;
             if let Ok(conn) = db::init_db() {
