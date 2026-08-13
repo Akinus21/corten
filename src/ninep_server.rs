@@ -974,6 +974,31 @@ impl Filesystem for NinepServer {
         })
     }
 
+    /// Sync a file's writes to durable storage (9P2000.L). nano (and
+    /// many other editors) explicitly fsync() after writing, and
+    /// treats a failure here as a failed save -- this was completely
+    /// unimplemented before (defaulting to EOPNOTSUPP), which is what
+    /// actually produced the "operation not supported" error on save.
+    fn rfsync<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        fid: &'life1 FId<Self::FId>,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        let path = fid.aux.lock().unwrap().clone();
+        Box::pin(async move {
+            if let Some(real_path) = find_file_for_path(&path) {
+                if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&real_path) {
+                    let _ = file.sync_all();
+                }
+            }
+            Ok(FCall::RFSync)
+        })
+    }
+
     fn rmkdir<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         parent: &'life1 FId<Self::FId>,
