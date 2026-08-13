@@ -272,14 +272,18 @@ impl Encodable for DirEntry {
 
 impl Encodable for DirEntryData {
     fn encode<W: WriteBytesExt>(&self, w: &mut W) -> Result<usize> {
-        match self
-            .data()
-            .iter()
-            .fold(Encoder::new(w) << &(self.data().len() as u32), |acc, e| acc << e)
-        {
-            SResult(Ok(enc)) => Ok(enc.bytes_written()),
-            SResult(Err(e)) => Err(e),
+        // The leading 4-byte field is the total BYTE LENGTH of the
+        // encoded dirent records that follow, per the 9P2000.L wire
+        // format -- NOT the number of entries. Encode the entries into
+        // a scratch buffer first so we can write their real combined
+        // length, then copy that buffer out.
+        let mut entry_bytes: Vec<u8> = Vec::new();
+        for e in self.data().iter() {
+            e.encode(&mut entry_bytes)?;
         }
+        let count_bytes = (entry_bytes.len() as u32).encode(w)?;
+        w.write_all(&entry_bytes)?;
+        Ok(count_bytes + entry_bytes.len())
     }
 }
 
@@ -652,10 +656,16 @@ impl Decodable for DirEntry {
 
 impl Decodable for DirEntryData {
     fn decode<R: ReadBytesExt>(r: &mut R) -> Result<Self> {
-        let count: u32 = Decodable::decode(r)?;
-        let mut data: Vec<DirEntry> = Vec::with_capacity(count as usize);
-        for _ in 0..count {
-            data.push(Decodable::decode(r)?);
+        // The leading 4-byte field is the total BYTE LENGTH of the
+        // dirent records that follow, per the 9P2000.L wire format --
+        // not a count of entries. Read exactly that many bytes and
+        // decode DirEntry records from them until exhausted.
+        let byte_len: u32 = Decodable::decode(r)?;
+        let raw = read_exact(r, byte_len as usize)?;
+        let mut cursor = std::io::Cursor::new(raw);
+        let mut data: Vec<DirEntry> = Vec::new();
+        while (cursor.position() as u32) < byte_len {
+            data.push(Decodable::decode(&mut cursor)?);
         }
         Ok(DirEntryData::with(data))
     }
