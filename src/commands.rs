@@ -663,6 +663,21 @@ pub async fn cmd_patina_serve() {
     crate::patina::server::start_server(config.port).await;
 }
 
+pub async fn cmd_beams_sync() {
+    let config = crate::ai::config::load_beams_config();
+    if config.peer_url.is_empty() {
+        eprintln!("No peer_url configured. Set [beams] peer_url in ~/.config/corten/config.toml");
+        std::process::exit(1);
+    }
+    match crate::beams::client::sync(&config.peer_url).await {
+        Ok(msg) => println!("{}", msg),
+        Err(e) => {
+            eprintln!("Sync failed: {}", e);
+            std::process::exit(1);
+        }
+    }
+}
+
 const PATINA_UNIT_NAME: &str = "corten-patina.service";
 
 /// Install (if needed) and start the Patina systemd --user service.

@@ -143,6 +143,13 @@ pub fn get_all_tags(conn: &Connection) -> Result<Vec<(i64, String, String)>> {
 
 /// Update a tag's name and description
 pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str) -> Result<()> {
+    // Capture the pre-change name for the sync payload -- tag_id is
+    // a local autoincrement value with no meaning on a peer device,
+    // but the tag's current name is a stable lookup key there.
+    let old_name: Option<String> = conn
+        .query_row("SELECT name FROM tags WHERE id = ?1", [tag_id], |row| row.get(0))
+        .ok();
+
     conn.execute(
         "UPDATE tags SET name = ?1, description = ?2 WHERE id = ?3",
         [name, description, &tag_id.to_string()],
@@ -150,7 +157,7 @@ pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str)
     let _ = crate::db::sync::log_event(
         conn,
         "update_tag",
-        &json!({ "tag_id": tag_id, "name": name, "description": description }),
+        &json!({ "old_name": old_name, "new_name": name, "description": description }),
     );
     Ok(())
 }

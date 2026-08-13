@@ -52,5 +52,30 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     conn.execute(CREATE_FILE_TAGS_TABLE, [])?;
     conn.execute(CREATE_CONFIG_TABLE, [])?;
     conn.execute(CREATE_SYNC_LOG_TABLE, [])?;
+    migrate_add_content_hash(conn)?;
+    Ok(())
+}
+
+/// Migration: add a content_hash column to file_tags, populated at
+/// tag_file time. This turns "find the local file for this content
+/// hash" (needed by Beams sync and blob transfer) from a full re-hash
+/// scan of every tagged file into an indexed lookup. Safe to run
+/// repeatedly -- checks whether the column already exists first,
+/// since SQLite has no ADD COLUMN IF NOT EXISTS.
+fn migrate_add_content_hash(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(file_tags)")?;
+    let has_column = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .any(|name| name == "content_hash");
+    drop(stmt);
+
+    if !has_column {
+        conn.execute("ALTER TABLE file_tags ADD COLUMN content_hash TEXT", [])?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_file_tags_content_hash ON file_tags(content_hash)",
+            [],
+        )?;
+    }
     Ok(())
 }

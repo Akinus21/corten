@@ -475,7 +475,8 @@ pub async fn start_server(port: u16) {
         .route("/api/files/rename", post(rename_file))
         .route("/api/settings", get(get_settings).put(put_settings))
         .layer(cors)
-        .with_state(state);
+        .with_state(state)
+        .merge(crate::beams::routes(default_storage_root()));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     println!("Patina listening on http://{}", addr);

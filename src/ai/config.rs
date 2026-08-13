@@ -130,6 +130,11 @@ mount_point = "/mnt/corten"
 [patina]
 port = 3457
 storage_root = ""
+
+# Beams sync configuration (client mode: set peer_url to your Beams
+# server; leave blank if this device only runs as a server)
+[beams]
+peer_url = ""
 "#;
     std::fs::write(config_path, default_config)
 }
@@ -142,6 +147,35 @@ struct Config {
     mount: MountConfig,
     #[serde(default)]
     patina: PatinaConfig,
+    #[serde(default)]
+    beams: BeamsConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct BeamsConfig {
+    /// URL of the Beams server to sync with (e.g.
+    /// "http://10.200.200.5:3457"). Empty if this device only runs as
+    /// a server, not a syncing client.
+    #[serde(default)]
+    pub peer_url: String,
+}
+
+/// Load Beams configuration from ~/.config/corten/config.toml
+pub fn load_beams_config() -> BeamsConfig {
+    let config_path = get_config_path();
+    if !config_path.exists() {
+        if let Err(e) = create_default_config(&config_path) {
+            eprintln!("Warning: failed to create default config: {}", e);
+        }
+        return BeamsConfig::default();
+    }
+    let contents = match std::fs::read_to_string(&config_path) {
+        Ok(c) => c,
+        Err(_) => return BeamsConfig::default(),
+    };
+    toml::from_str(&contents)
+        .map(|config: Config| config.beams)
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

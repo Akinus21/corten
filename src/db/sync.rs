@@ -118,6 +118,171 @@ pub fn get_events_since(
     Ok(events)
 }
 
+/// Result of attempting to apply an incoming sync event.
+pub enum ApplyResult {
+    /// Applied successfully.
+    Applied,
+    /// This is a tag_file event for content we don't have locally yet.
+    /// The caller should fetch the blob (by content_hash) from the
+    /// peer and call apply again once it's saved locally -- db::sync
+    /// has no business making network calls itself.
+    NeedsContent { content_hash: String, file_name: String },
+    /// Event type/payload we don't recognize or can't apply; skipped
+    /// rather than failing the whole sync batch.
+    Skipped,
+}
+
+/// Replay one incoming sync event against the local database. This
+/// is what makes a peer's changes take effect locally. Deliberately
+/// calls straight through the normal db::tags/db::files functions
+/// (create_tag, tag_file, etc.) rather than raw SQL, so applied
+/// changes are indistinguishable from locally-made ones -- including
+/// getting their own sync_log entry, which is what lets a THIRD
+/// device that later syncs with either peer pick up the same change.
+/// The redundant re-log on replay is a little wasteful but harmless:
+/// these operations are idempotent (INSERT OR IGNORE / no-op on
+/// already-matching state).
+pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
+    match event.operation.as_str() {
+        "create_tag" => {
+            let (Some(name), Some(description)) = (
+                event.payload.get("name").and_then(|v| v.as_str()),
+                event.payload.get("description").and_then(|v| v.as_str()),
+            ) else {
+                return ApplyResult::Skipped;
+            };
+            match crate::db::tags::create_tag(conn, name, description) {
+                Ok(_) => ApplyResult::Applied,
+                Err(_) => ApplyResult::Skipped,
+            }
+        }
+        "delete_tag" => {
+            let Some(name) = event.payload.get("name").and_then(|v| v.as_str()) else {
+                return ApplyResult::Skipped;
+            };
+            match crate::db::tags::delete_tag(conn, name) {
+                Ok(_) => ApplyResult::Applied,
+                Err(_) => ApplyResult::Skipped,
+            }
+        }
+        "update_tag" => {
+            let old_name = event.payload.get("old_name").and_then(|v| v.as_str());
+            let (Some(new_name), Some(description)) = (
+                event.payload.get("new_name").and_then(|v| v.as_str()),
+                event.payload.get("description").and_then(|v| v.as_str()),
+            ) else {
+                return ApplyResult::Skipped;
+            };
+            // Look up locally by the OLD name (stable identifier at
+            // the time of the change on the originating device) --
+            // tag_id from the remote device is meaningless here.
+            let lookup_name = old_name.unwrap_or(new_name);
+            let local_tag = crate::db::tags::get_tag_by_name(conn, lookup_name).ok().flatten();
+            match local_tag {
+                Some((local_id, _, _)) => {
+                    match crate::db::tags::update_tag(conn, local_id, new_name, description) {
+                        Ok(_) => ApplyResult::Applied,
+                        Err(_) => ApplyResult::Skipped,
+                    }
+                }
+                None => ApplyResult::Skipped, // don't know this tag locally; nothing to update
+            }
+        }
+        "tag_file" | "untag_file" => {
+            let (Some(content_hash), Some(tag_name)) = (
+                event.payload.get("content_hash").and_then(|v| v.as_str()),
+                event.payload.get("tag_name").and_then(|v| v.as_str()),
+            ) else {
+                return ApplyResult::Skipped;
+            };
+
+            let local_path = crate::db::files::find_file_by_content_hash(conn, content_hash)
+                .ok()
+                .flatten();
+
+            match (event.operation.as_str(), local_path) {
+                ("untag_file", Some(path)) => {
+                    match crate::db::files::untag_file(conn, &path, tag_name) {
+                        Ok(_) => ApplyResult::Applied,
+                        Err(_) => ApplyResult::Skipped,
+                    }
+                }
+                ("untag_file", None) => ApplyResult::Skipped, // don't have it, nothing to untag
+                ("tag_file", Some(path)) => {
+                    let tag_id = crate::db::tags::get_or_create_tag(conn, tag_name, "").ok();
+                    match tag_id {
+                        Some(id) => match crate::db::files::tag_file(conn, &path, id) {
+                            Ok(_) => ApplyResult::Applied,
+                            Err(_) => ApplyResult::Skipped,
+                        },
+                        None => ApplyResult::Skipped,
+                    }
+                }
+                ("tag_file", None) => {
+                    let file_name = event
+                        .payload
+                        .get("file_name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("unknown")
+                        .to_string();
+                    ApplyResult::NeedsContent {
+                        content_hash: content_hash.to_string(),
+                        file_name,
+                    }
+                }
+                _ => ApplyResult::Skipped,
+            }
+        }
+        _ => ApplyResult::Skipped,
+    }
+}
+
+/// Get our own sync log entries after `since_id` -- the push side's
+/// query (opposite filter from get_events_since, which is for
+/// pulling a peer's events).
+pub fn get_own_events_since(conn: &Connection, since_id: i64, device_id: &str) -> Result<Vec<SyncEvent>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, device_id, operation, payload, timestamp FROM sync_log \
+         WHERE id > ?1 AND device_id = ?2 ORDER BY id ASC",
+    )?;
+    let events = stmt
+        .query_map(rusqlite::params![since_id, device_id], |row| {
+            let payload_str: String = row.get(3)?;
+            let payload: Value = serde_json::from_str(&payload_str).unwrap_or(Value::Null);
+            Ok(SyncEvent {
+                id: row.get(0)?,
+                device_id: row.get(1)?,
+                operation: row.get(2)?,
+                payload,
+                timestamp: row.get(4)?,
+            })
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    Ok(events)
+}
+
+/// Get a named sync cursor (how far we've pushed or pulled), stored
+/// in the same config table as device_id. Defaults to 0 (meaning
+/// "everything") if never set.
+pub fn get_cursor(conn: &Connection, key: &str) -> i64 {
+    conn.query_row(
+        "SELECT value FROM config WHERE key = ?1",
+        [key],
+        |row| row.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|v| v.parse().ok())
+    .unwrap_or(0)
+}
+
+pub fn set_cursor(conn: &Connection, key: &str, value: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO config (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![key, value.to_string()],
+    )?;
+    Ok(())
+}
+
 /// Highest sync_log id currently in this database -- used as the
 /// starting point when a brand-new peer first connects.
 pub fn latest_event_id(conn: &Connection) -> Result<i64> {

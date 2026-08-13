@@ -6,6 +6,7 @@ mod logging;
 mod models;
 mod mcp;
 mod patina;
+mod beams;
 mod suggest;
 mod watcher;
 
@@ -407,6 +408,20 @@ fn main() {
             tokio::runtime::Runtime::new()
                 .unwrap()
                 .block_on(commands::cmd_mcp(port));
+        }
+        "beams" => {
+            match args.get(2).map(|s| s.as_str()) {
+                Some("sync") => {
+                    tokio::runtime::Runtime::new()
+                        .unwrap()
+                        .block_on(commands::cmd_beams_sync());
+                }
+                _ => {
+                    eprintln!("Usage: corten beams <sync>");
+                    eprintln!("  sync - push/pull changes with the configured peer_url");
+                    std::process::exit(1);
+                }
+            }
         }
         "patina" => {
             match args.get(2).map(|s| s.as_str()) {

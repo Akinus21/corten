@@ -7,12 +7,38 @@ use crate::db::tags::{get_or_create_tag, parse_tag_path, tag_exists};
 
 /// Associate a file with a tag
 pub fn tag_file(conn: &Connection, file_path: &str, tag_id: i64) -> Result<()> {
+    let content_hash = crate::db::hash::hash_file_content(std::path::Path::new(file_path));
     conn.execute(
-        "INSERT OR IGNORE INTO file_tags (file_path, tag_id) VALUES (?1, ?2)",
-        [file_path, &tag_id.to_string()],
+        "INSERT OR IGNORE INTO file_tags (file_path, tag_id, content_hash) VALUES (?1, ?2, ?3)",
+        rusqlite::params![file_path, tag_id, content_hash],
     )?;
-    log_file_tag_event(conn, "tag_file", file_path, tag_id);
+    // If the row already existed (INSERT OR IGNORE no-op'd) but
+    // didn't have a hash yet -- e.g. rows created before this column
+    // existed -- backfill it now.
+    if let Some(ref hash) = content_hash {
+        conn.execute(
+            "UPDATE file_tags SET content_hash = ?1 WHERE file_path = ?2 AND tag_id = ?3 AND content_hash IS NULL",
+            rusqlite::params![hash, file_path, tag_id],
+        )?;
+    }
+    log_file_tag_event(conn, "tag_file", file_path, tag_id, content_hash.as_deref());
     Ok(())
+}
+
+/// Look up the local real path of a file by its content hash, using
+/// the indexed content_hash column -- an O(1) lookup rather than
+/// re-hashing every tagged file. Used by Beams sync (to check "do we
+/// already have this content locally before fetching it") and blob
+/// transfer (to serve a requested hash's bytes).
+pub fn find_file_by_content_hash(conn: &Connection, content_hash: &str) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT file_path FROM file_tags WHERE content_hash = ?1 LIMIT 1",
+        [content_hash],
+        |row| row.get(0),
+    )
+    .ok()
+    .map(Ok)
+    .transpose()
 }
 
 /// Log a tag_file/untag_file sync event, identifying the file by
@@ -21,14 +47,20 @@ pub fn tag_file(conn: &Connection, file_path: &str, tag_id: i64) -> Result<()> {
 /// fetching. Best-effort: if hashing fails (file already gone, etc.)
 /// the sync event is just skipped rather than failing the whole
 /// tag/untag operation.
-fn log_file_tag_event(conn: &Connection, operation: &str, file_path: &str, tag_id: i64) {
+fn log_file_tag_event(conn: &Connection, operation: &str, file_path: &str, tag_id: i64, precomputed_hash: Option<&str>) {
     let tag_name = conn
         .query_row("SELECT name FROM tags WHERE id = ?1", [tag_id], |row| row.get::<_, String>(0))
         .ok();
     let Some(tag_name) = tag_name else { return };
 
     let path = std::path::Path::new(file_path);
-    let Some(content_hash) = crate::db::hash::hash_file_content(path) else { return };
+    let content_hash = match precomputed_hash {
+        Some(h) => h.to_string(),
+        None => match crate::db::hash::hash_file_content(path) {
+            Some(h) => h,
+            None => return,
+        },
+    };
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -141,11 +173,19 @@ pub fn untag_file(conn: &Connection, file_path: &str, tag_name: &str) -> Result<
     ).ok();
     
     if let Some(tag_id) = tag_id {
+        let stored_hash: Option<String> = conn
+            .query_row(
+                "SELECT content_hash FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
+                [file_path, &tag_id.to_string()],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
         conn.execute(
             "DELETE FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
             [file_path, &tag_id.to_string()],
         )?;
-        log_file_tag_event(conn, "untag_file", file_path, tag_id);
+        log_file_tag_event(conn, "untag_file", file_path, tag_id, stored_hash.as_deref());
     }
     
     Ok(())
