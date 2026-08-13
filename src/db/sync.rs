@@ -304,7 +304,7 @@ pub fn backfill(conn: &Connection) -> Result<(usize, usize)> {
     let file_tags = crate::db::files::get_all_file_tags(conn)?;
     let mut file_count = 0;
     for (file_path, tag_id, tag_name, _) in &file_tags {
-        let hash: Option<String> = conn
+        let stored_hash: Option<String> = conn
             .query_row(
                 "SELECT content_hash FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
                 rusqlite::params![file_path, tag_id],
@@ -312,7 +312,27 @@ pub fn backfill(conn: &Connection) -> Result<(usize, usize)> {
             )
             .ok()
             .flatten();
-        let Some(hash) = hash else { continue };
+
+        // Rows created before the content_hash column/migration
+        // existed have no stored hash -- which is nearly everything
+        // except files tagged during live testing tonight. Compute
+        // it now from the real file, and cache it back so future
+        // lookups don't need to re-hash.
+        let hash = match stored_hash {
+            Some(h) => h,
+            None => match crate::db::hash::hash_file_content(std::path::Path::new(file_path)) {
+                Some(h) => {
+                    let _ = conn.execute(
+                        "UPDATE file_tags SET content_hash = ?1 WHERE file_path = ?2 AND tag_id = ?3",
+                        rusqlite::params![h, file_path, tag_id],
+                    );
+                    h
+                }
+                // File genuinely doesn't exist on disk anymore --
+                // nothing to hash, nothing to sync for this row.
+                None => continue,
+            },
+        };
         let file_name = std::path::Path::new(file_path)
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
