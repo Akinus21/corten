@@ -260,12 +260,18 @@ pub struct NinepServer {
 
 impl NinepServer {
     pub fn new() -> Self {
-        eprintln!("Building content hash index from ~/Documents and ~/Downloads...");
-        let index = build_hash_index();
-        eprintln!("Indexed {} files for dedup", index.len());
-        Self {
-            hash_index: Arc::new(Mutex::new(index)),
-        }
+        let hash_index: Arc<Mutex<HashMap<u64, String>>> = Arc::new(Mutex::new(HashMap::new()));
+        let index_for_task = hash_index.clone();
+        tokio::spawn(async move {
+            eprintln!("Building content hash index from ~/Documents and ~/Downloads...");
+            let index = tokio::task::spawn_blocking(build_hash_index)
+                .await
+                .unwrap_or_default();
+            let count = index.len();
+            *index_for_task.lock().unwrap() = index;
+            eprintln!("Indexed {} files for dedup", count);
+        });
+        Self { hash_index }
     }
 
     fn list_root_entries_sync() -> Vec<DirEntry> {
