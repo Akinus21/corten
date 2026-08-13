@@ -373,7 +373,7 @@ jobs:
 
   build-package:
     needs: orchestrate
-    if: env.CONTAINER_BUILD_ENABLED == 'true'
+    if: vars.CONTAINER_BUILD_ENABLED == 'true'
     runs-on: ubuntu-latest
     env:
       DOCKER_HOST: tcp://localhost:2375
