@@ -371,7 +371,7 @@ impl Filesystem for NinepServer {
                     path: file_qid_path(&real_path),
                 };
                 let stat = Stat {
-                    mode: 0o644 | 0o100000,
+                    mode: 0o666 | 0o100000,
                     uid: 65534,
                     gid: 65534,
                     nlink: 1,
@@ -454,7 +454,7 @@ impl Filesystem for NinepServer {
                 .unwrap_or(0);
 
             let stat = Stat {
-                mode: if is_dir { 0o755 | 0o40000 } else { 0o644 | 0o100000 },
+                mode: if is_dir { 0o777 | 0o40000 } else { 0o666 | 0o100000 },
                 uid: 65534,
                 gid: 65534,
                 nlink,
