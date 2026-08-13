@@ -15,7 +15,7 @@
 
 use rusqlite::{Connection, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncEvent {
@@ -281,6 +281,56 @@ pub fn set_cursor(conn: &Connection, key: &str, value: i64) -> Result<()> {
         rusqlite::params![key, value.to_string()],
     )?;
     Ok(())
+}
+
+/// Retroactively log every currently-existing tag and file_tag as a
+/// sync event. Needed because sync logging only started capturing
+/// changes from when this feature was added -- anything created
+/// before that (which is most of a real tag library) has no
+/// sync_log entry at all, so ordinary push/pull has nothing to
+/// exchange for it. Run once on each device, then a normal `corten
+/// beams sync` reconciles both sides via the usual mechanism (these
+/// are the same idempotent create_tag/tag_file operations, so
+/// there's no special-casing needed on the receiving end).
+pub fn backfill(conn: &Connection) -> Result<(usize, usize)> {
+    let tags = crate::db::tags::get_all_tags(conn)?;
+    let mut tag_count = 0;
+    for (_, name, description) in &tags {
+        if log_event(conn, "create_tag", &json!({ "name": name, "description": description })).is_ok() {
+            tag_count += 1;
+        }
+    }
+
+    let file_tags = crate::db::files::get_all_file_tags(conn)?;
+    let mut file_count = 0;
+    for (file_path, tag_id, tag_name, _) in &file_tags {
+        let hash: Option<String> = conn
+            .query_row(
+                "SELECT content_hash FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
+                rusqlite::params![file_path, tag_id],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
+        let Some(hash) = hash else { continue };
+        let file_name = std::path::Path::new(file_path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let size = std::fs::metadata(file_path).map(|m| m.len()).unwrap_or(0);
+
+        if log_event(
+            conn,
+            "tag_file",
+            &json!({ "content_hash": hash, "tag_name": tag_name, "file_name": file_name, "size": size }),
+        )
+        .is_ok()
+        {
+            file_count += 1;
+        }
+    }
+
+    Ok((tag_count, file_count))
 }
 
 /// Highest sync_log id currently in this database -- used as the

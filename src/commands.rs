@@ -678,6 +678,29 @@ pub async fn cmd_beams_sync() {
     }
 }
 
+pub fn cmd_beams_backfill() {
+    let conn = match crate::db::init_db() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("DB error: {}", e);
+            std::process::exit(1);
+        }
+    };
+    match crate::db::backfill(&conn) {
+        Ok((tags, files)) => {
+            println!(
+                "Backfilled {} tag(s) and {} file association(s) into the sync log.",
+                tags, files
+            );
+            println!("Run this on the other device too, then `corten beams sync` on either side to reconcile.");
+        }
+        Err(e) => {
+            eprintln!("Backfill failed: {}", e);
+            std::process::exit(1);
+        }
+    }
+}
+
 const PATINA_UNIT_NAME: &str = "corten-patina.service";
 
 /// Install (if needed) and start the Patina systemd --user service.

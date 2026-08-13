@@ -416,9 +416,11 @@ fn main() {
                         .unwrap()
                         .block_on(commands::cmd_beams_sync());
                 }
+                Some("backfill") => commands::cmd_beams_backfill(),
                 _ => {
-                    eprintln!("Usage: corten beams <sync>");
-                    eprintln!("  sync - push/pull changes with the configured peer_url");
+                    eprintln!("Usage: corten beams <sync|backfill>");
+                    eprintln!("  sync     - push/pull changes with the configured peer_url");
+                    eprintln!("  backfill - log all existing tags/files as sync events (run once per device before first sync)");
                     std::process::exit(1);
                 }
             }
