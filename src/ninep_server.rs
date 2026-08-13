@@ -4,7 +4,10 @@ use crate::db;
 use rs9p::fcall::{FCall, QId, QIdType, Stat, Data, DirEntry, DirEntryData, GetAttrMask, SetAttrMask, SetAttr};
 use rs9p::srv::{Filesystem, FId};
 use rs9p::{Result, errno::{ENOENT, ENOTEMPTY, EPERM}, Error};
+use std::collections::HashMap;
 use std::future::Future;
+use std::hash::Hasher;
+use std::io::Read;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -81,11 +84,13 @@ fn find_tag_id(full_tag_name: &str) -> Option<i64> {
 /// the 9P mount (e.g. `cp somefile.pdf /mnt/corten/school/`). The 9P
 /// create+write flow gives us no way to know a source file's original
 /// path -- the kernel just streams bytes for a brand-new file -- so
-/// new files created this way get real, managed storage here. A file
-/// tagged with multiple tags appears in every corresponding tag
-/// directory automatically via the DB association, which is what
-/// gives the "seen from multiple tag directories" effect without
-/// needing literal filesystem symlinks.
+/// new files created this way get real, managed storage here.
+///
+/// This is deliberately a *staging* location, not final storage: once
+/// the file is fully written (on TClunk), we hash its content and
+/// either (a) discard this copy and tag an existing matching file
+/// instead, or (b) relocate it into ~/Documents and index it, so a
+/// duplicate is never left sitting here.
 fn managed_storage_dir(tag_id: i64) -> PathBuf {
     db::get_db_path()
         .parent()
@@ -94,12 +99,173 @@ fn managed_storage_dir(tag_id: i64) -> PathBuf {
         .join(tag_id.to_string())
 }
 
+/// Root of the managed storage tree, used to recognize "this real
+/// path is one we just staged" vs. an already-indexed real file.
+fn managed_storage_root() -> PathBuf {
+    db::get_db_path()
+        .parent()
+        .unwrap_or(&PathBuf::from("."))
+        .join("files")
+}
+
+/// Hash a file's full content. Not cryptographic -- this is purely
+/// for content-addressed dedup at personal-library scale, so a fast
+/// std-only hash (no new crate dependency) is enough.
+fn hash_file_content(path: &std::path::Path) -> Option<u64> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.write(&buf[..n]);
+    }
+    Some(hasher.finish())
+}
+
+/// Recursively scan a directory (non-hidden entries only, to skip
+/// things like .git) and hash every regular file found, for the
+/// startup content index.
+fn scan_and_hash_dir(dir: &std::path::Path, index: &mut HashMap<u64, String>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            scan_and_hash_dir(&path, index);
+        } else if let Some(hash) = hash_file_content(&path) {
+            index.insert(hash, path.to_string_lossy().to_string());
+        }
+    }
+}
+
+/// Build the startup content-hash index by scanning ~/Documents and
+/// ~/Downloads. This is what lets a `cp` into the mount recognize
+/// "this content already exists as a real file" instead of always
+/// creating a duplicate.
+fn build_hash_index() -> HashMap<u64, String> {
+    let mut index = HashMap::new();
+    let home = crate::ai::config::get_real_home_dir();
+    scan_and_hash_dir(&home.join("Documents"), &mut index);
+    scan_and_hash_dir(&home.join("Downloads"), &mut index);
+    index
+}
+
+/// After a file finishes being written through the mount (on
+/// TClunk), decide what to do with it:
+/// - If its content matches something already in the hash index,
+///   discard this staged copy and tag the *existing* matching file
+///   instead -- this is the "one file, many tags" case for content
+///   that already exists somewhere Corten knows about.
+/// - If it's genuinely new content, relocate it into ~/Documents
+///   (never leave it sitting in managed storage), retag it at its
+///   new real location, and add it to the index so future copies of
+///   the same content get deduped against it too.
+fn finalize_staged_file(staged_path: &str, tag_id: i64, hash_index: &Arc<Mutex<HashMap<u64, String>>>) {
+    let hash = match hash_file_content(std::path::Path::new(staged_path)) {
+        Some(h) => h,
+        None => return,
+    };
+
+    let existing_match = {
+        let index = hash_index.lock().unwrap();
+        index.get(&hash).cloned()
+    };
+
+    let conn = match db::init_db() {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+
+    if let Some(matched_path) = existing_match {
+        if matched_path != staged_path {
+            // Duplicate of an already-known file: drop every tag
+            // association pointing at the staged copy, tag the real
+            // existing file instead, then delete the staged duplicate.
+            let _ = conn.execute(
+                "DELETE FROM file_tags WHERE file_path = ?1",
+                [staged_path],
+            );
+            let _ = db::tag_file(&conn, &matched_path, tag_id);
+            let _ = std::fs::remove_file(staged_path);
+            return;
+        }
+    }
+
+    // Genuinely new content: relocate out of managed storage into
+    // ~/Documents so nothing is left duplicated in staging, and index
+    // it so future copies of this same content get deduped.
+    let home = crate::ai::config::get_real_home_dir();
+    let documents_dir = home.join("Documents");
+    if std::fs::create_dir_all(&documents_dir).is_err() {
+        return;
+    }
+    let file_name = std::path::Path::new(staged_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+
+    let mut target = documents_dir.join(&file_name);
+    if target.exists() {
+        let stem = std::path::Path::new(&file_name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| file_name.clone());
+        let ext = std::path::Path::new(&file_name)
+            .extension()
+            .map(|e| e.to_string_lossy().to_string());
+        let mut n = 1;
+        loop {
+            let candidate_name = match &ext {
+                Some(e) => format!("{} ({}).{}", stem, n, e),
+                None => format!("{} ({})", stem, n),
+            };
+            let candidate = documents_dir.join(&candidate_name);
+            if !candidate.exists() {
+                target = candidate;
+                break;
+            }
+            n += 1;
+        }
+    }
+
+    if std::fs::rename(staged_path, &target).is_err() {
+        // Cross-device or other rename failure: fall back to copy+delete.
+        if std::fs::copy(staged_path, &target).is_err() {
+            return;
+        }
+        let _ = std::fs::remove_file(staged_path);
+    }
+
+    let target_str = target.to_string_lossy().to_string();
+    let _ = conn.execute(
+        "UPDATE file_tags SET file_path = ?1 WHERE file_path = ?2",
+        [&target_str, &staged_path.to_string()],
+    );
+    hash_index.lock().unwrap().insert(hash, target_str);
+}
+
 #[derive(Clone)]
-pub struct NinepServer;
+pub struct NinepServer {
+    hash_index: Arc<Mutex<HashMap<u64, String>>>,
+}
 
 impl NinepServer {
     pub fn new() -> Self {
-        Self
+        eprintln!("Building content hash index from ~/Documents and ~/Downloads...");
+        let index = build_hash_index();
+        eprintln!("Indexed {} files for dedup", index.len());
+        Self {
+            hash_index: Arc::new(Mutex::new(index)),
+        }
     }
 
     fn list_root_entries_sync() -> Vec<DirEntry> {
@@ -319,7 +485,23 @@ impl Filesystem for NinepServer {
         'life0: 'async_trait,
         'life1: 'async_trait,
     {
+        let path = fid.aux.lock().unwrap().clone();
+        let hash_index = self.hash_index.clone();
         Box::pin(async move {
+            if let Some(real_path) = find_file_for_path(&path) {
+                if std::path::Path::new(&real_path).starts_with(managed_storage_root()) {
+                    if let Some(parent) = path.parent() {
+                        let parent_tag_name = parent
+                            .strip_prefix("/")
+                            .unwrap_or(parent)
+                            .to_string_lossy()
+                            .to_string();
+                        if let Some(tag_id) = find_tag_id(&parent_tag_name) {
+                            finalize_staged_file(&real_path, tag_id, &hash_index);
+                        }
+                    }
+                }
+            }
             *fid.aux.lock().unwrap() = PathBuf::new();
             Ok(FCall::RClunk)
         })
