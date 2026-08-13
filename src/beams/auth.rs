@@ -37,7 +37,9 @@ struct JwksResponse {
 struct Claims {
     exp: usize,
     #[serde(default)]
-    scope: String,
+    aud: Vec<String>,
+    #[serde(default)]
+    scp: Vec<String>,
 }
 
 struct CachedJwks {
@@ -114,7 +116,7 @@ pub async fn verify_token(token: &str, issuer: &str, audience: &str) -> Result<(
     let data = jsonwebtoken::decode::<Claims>(token, &decoding_key, &validation)
         .map_err(|e| format!("Token verification failed: {}", e))?;
 
-    if !data.claims.scope.split(' ').any(|s| s == "corten-sync") {
+    if !data.claims.scp.iter().any(|s| s == "corten-sync") {
         return Err("Token missing corten-sync scope".to_string());
     }
 

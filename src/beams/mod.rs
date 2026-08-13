@@ -199,7 +199,7 @@ fn err(status: StatusCode, message: impl Into<String>) -> Response {
 async fn require_auth(
     req: axum::extract::Request,
     next: axum::middleware::Next,
-) -> Result<Response, StatusCode> {
+) -> Result<Response, Response> {
     let config = crate::ai::config::load_beams_config();
     let token = req
         .headers()
@@ -208,12 +208,12 @@ async fn require_auth(
         .and_then(|v| v.strip_prefix("Bearer "));
 
     let Some(token) = token else {
-        return Err(StatusCode::UNAUTHORIZED);
+        return Err(err(StatusCode::UNAUTHORIZED, "Missing Authorization: Bearer token"));
     };
 
     match auth::verify_token(token, &config.authelia_issuer, &config.audience).await {
         Ok(()) => Ok(next.run(req).await),
-        Err(_) => Err(StatusCode::UNAUTHORIZED),
+        Err(e) => Err(err(StatusCode::UNAUTHORIZED, e)),
     }
 }
 
