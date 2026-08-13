@@ -3,7 +3,7 @@
 use crate::db;
 use rs9p::fcall::{FCall, QId, QIdType, Stat, Data, DirEntry, DirEntryData, GetAttrMask};
 use rs9p::srv::{Filesystem, FId};
-use rs9p::{Result, errno::ENOENT, Error};
+use rs9p::{Result, errno::{ENOENT, ENOTEMPTY, EPERM}, Error};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -67,6 +67,31 @@ fn find_file_for_path(path: &PathBuf) -> Option<String> {
         .to_string_lossy()
         .to_string();
     find_file_in_tag(&parent_tag_name, &basename)
+}
+
+/// Look up a tag's id by its full hierarchical name (e.g.
+/// "school/SE5346-Sys-Arch-and-Des").
+fn find_tag_id(full_tag_name: &str) -> Option<i64> {
+    let conn = db::init_db().ok()?;
+    let tags = db::get_all_tags(&conn).ok()?;
+    tags.into_iter().find(|(_, name, _)| name == full_tag_name).map(|(id, _, _)| id)
+}
+
+/// Directory that holds the actual bytes for files created through
+/// the 9P mount (e.g. `cp somefile.pdf /mnt/corten/school/`). The 9P
+/// create+write flow gives us no way to know a source file's original
+/// path -- the kernel just streams bytes for a brand-new file -- so
+/// new files created this way get real, managed storage here. A file
+/// tagged with multiple tags appears in every corresponding tag
+/// directory automatically via the DB association, which is what
+/// gives the "seen from multiple tag directories" effect without
+/// needing literal filesystem symlinks.
+fn managed_storage_dir(tag_id: i64) -> PathBuf {
+    db::get_db_path()
+        .parent()
+        .unwrap_or(&PathBuf::from("."))
+        .join("files")
+        .join(tag_id.to_string())
 }
 
 #[derive(Clone)]
@@ -521,8 +546,8 @@ impl Filesystem for NinepServer {
 
     fn rlcreate<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        _fid: &'life1 FId<Self::FId>,
-        _name: &'life2 str,
+        fid: &'life1 FId<Self::FId>,
+        name: &'life2 str,
         _flags: u32,
         _mode: u32,
         _gid: u32,
@@ -533,7 +558,49 @@ impl Filesystem for NinepServer {
         'life1: 'async_trait,
         'life2: 'async_trait,
     {
-        Box::pin(async move { Err(Error::No(ENOENT)) })
+        let path = fid.aux.lock().unwrap().clone();
+        let name = name.to_string();
+        Box::pin(async move {
+            if path == PathBuf::from("/") {
+                // Files must belong to a tag; root only holds tag
+                // directories themselves.
+                return Err(Error::No(EPERM));
+            }
+            let parent_tag_name = path
+                .strip_prefix("/")
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .to_string();
+            let tag_id = match find_tag_id(&parent_tag_name) {
+                Some(id) => id,
+                None => return Err(Error::No(ENOENT)),
+            };
+
+            let storage_dir = managed_storage_dir(tag_id);
+            if let Err(_) = std::fs::create_dir_all(&storage_dir) {
+                return Err(Error::No(EPERM));
+            }
+            let real_path = storage_dir.join(&name);
+            if let Err(_) = std::fs::File::create(&real_path) {
+                return Err(Error::No(EPERM));
+            }
+            let real_path_str = real_path.to_string_lossy().to_string();
+
+            if let Ok(conn) = db::init_db() {
+                let _ = db::tag_file(&conn, &real_path_str, tag_id);
+            }
+
+            *fid.aux.lock().unwrap() = path.join(&name);
+
+            Ok(FCall::RlCreate {
+                qid: QId {
+                    typ: QIdType::FILE,
+                    version: 1,
+                    path: file_qid_path(&real_path_str),
+                },
+                iounit: 65536,
+            })
+        })
     }
 
     fn rread<'life0, 'life1, 'async_trait>(
@@ -573,9 +640,9 @@ impl Filesystem for NinepServer {
 
     fn rwrite<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        _fid: &'life1 FId<Self::FId>,
-        _offset: u64,
-        _data: &'life2 Data,
+        fid: &'life1 FId<Self::FId>,
+        offset: u64,
+        data: &'life2 Data,
     ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
     where
         Self: Sync + 'async_trait,
@@ -583,7 +650,26 @@ impl Filesystem for NinepServer {
         'life1: 'async_trait,
         'life2: 'async_trait,
     {
-        Box::pin(async move { Err(Error::No(ENOENT)) })
+        let path = fid.aux.lock().unwrap().clone();
+        let bytes = data.0.clone();
+        Box::pin(async move {
+            let real_path = match find_file_for_path(&path) {
+                Some(p) => p,
+                None => return Err(Error::No(ENOENT)),
+            };
+            use std::io::{Seek, SeekFrom, Write};
+            let mut file = match std::fs::OpenOptions::new().write(true).open(&real_path) {
+                Ok(f) => f,
+                Err(_) => return Err(Error::No(EPERM)),
+            };
+            if file.seek(SeekFrom::Start(offset)).is_err() {
+                return Err(Error::No(EPERM));
+            }
+            if file.write_all(&bytes).is_err() {
+                return Err(Error::No(EPERM));
+            }
+            Ok(FCall::RWrite { count: bytes.len() as u32 })
+        })
     }
 
     fn rreaddir<'life0, 'life1, 'async_trait>(
@@ -650,8 +736,8 @@ impl Filesystem for NinepServer {
 
     fn rmkdir<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        _parent: &'life1 FId<Self::FId>,
-        _name: &'life2 str,
+        parent: &'life1 FId<Self::FId>,
+        name: &'life2 str,
         _perm: u32,
         _gid: u32,
     ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
@@ -661,7 +747,106 @@ impl Filesystem for NinepServer {
         'life1: 'async_trait,
         'life2: 'async_trait,
     {
-        Box::pin(async move { Err(Error::No(ENOENT)) })
+        let path = parent.aux.lock().unwrap().clone();
+        let name = name.to_string();
+        Box::pin(async move {
+            let parent_tag_name = path
+                .strip_prefix("/")
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .to_string();
+            let new_tag_name = if parent_tag_name.is_empty() {
+                name.clone()
+            } else {
+                format!("{}/{}", parent_tag_name, name)
+            };
+
+            let conn = match db::init_db() {
+                Ok(c) => c,
+                Err(_) => return Err(Error::No(EPERM)),
+            };
+            let tag_id = match db::create_tag(&conn, &new_tag_name, "") {
+                Ok(id) => id,
+                Err(_) => return Err(Error::No(EPERM)),
+            };
+
+            Ok(FCall::RMkDir {
+                qid: QId {
+                    typ: QIdType::DIR,
+                    version: 1,
+                    path: 100 + (tag_id as u64),
+                },
+            })
+        })
+    }
+
+    /// Remove a file or directory (9P2000.L). Used for both `rm`
+    /// (untags a file -- the underlying file is never touched) and
+    /// `rmdir` (deletes a tag, but only if it has no files and no
+    /// nested child tags, matching standard rmdir-on-non-empty
+    /// semantics).
+    fn runlinkat<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        dirfid: &'life1 FId<Self::FId>,
+        name: &'life2 str,
+        flags: u32,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+    {
+        const AT_REMOVEDIR: u32 = 0x200;
+        let path = dirfid.aux.lock().unwrap().clone();
+        let name = name.to_string();
+        Box::pin(async move {
+            let parent_tag_name = path
+                .strip_prefix("/")
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .to_string();
+
+            if flags & AT_REMOVEDIR != 0 {
+                let target_tag_name = if parent_tag_name.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{}/{}", parent_tag_name, name)
+                };
+                let conn = match db::init_db() {
+                    Ok(c) => c,
+                    Err(_) => return Err(Error::No(EPERM)),
+                };
+                let has_files = db::get_all_file_tags(&conn)
+                    .map(|ft| ft.iter().any(|(_, _, tn, _)| tn == &target_tag_name))
+                    .unwrap_or(false);
+                let has_children = db::get_all_tags(&conn)
+                    .map(|tags| {
+                        tags.iter()
+                            .any(|(_, n, _)| n.starts_with(&format!("{}/", target_tag_name)))
+                    })
+                    .unwrap_or(false);
+                if has_files || has_children {
+                    return Err(Error::No(ENOTEMPTY));
+                }
+                if db::delete_tag(&conn, &target_tag_name).is_err() {
+                    return Err(Error::No(EPERM));
+                }
+            } else {
+                let real_path = match find_file_in_tag(&parent_tag_name, &name) {
+                    Some(p) => p,
+                    None => return Err(Error::No(ENOENT)),
+                };
+                let conn = match db::init_db() {
+                    Ok(c) => c,
+                    Err(_) => return Err(Error::No(EPERM)),
+                };
+                if db::untag_file(&conn, &real_path, &parent_tag_name).is_err() {
+                    return Err(Error::No(EPERM));
+                }
+            }
+            Ok(FCall::RUnlinkAt)
+        })
     }
 }
 
