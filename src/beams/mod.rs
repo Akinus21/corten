@@ -34,6 +34,7 @@ use std::sync::Arc;
 use crate::db;
 use crate::db::sync::{ApplyResult, SyncEvent};
 
+pub mod auth;
 pub mod client;
 
 pub struct BeamsState {
@@ -191,18 +192,44 @@ fn err(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
 }
 
+/// Requires a valid Authelia-issued Bearer token (correct signature,
+/// not expired, right issuer/audience, corten-sync scope) on every
+/// /beams/* request. Config is loaded fresh per-request (cheap file
+/// read) rather than threaded through as state, keeping this simple.
+async fn require_auth(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<Response, StatusCode> {
+    let config = crate::ai::config::load_beams_config();
+    let token = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+
+    let Some(token) = token else {
+        return Err(StatusCode::UNAUTHORIZED);
+    };
+
+    match auth::verify_token(token, &config.authelia_issuer, &config.audience).await {
+        Ok(()) => Ok(next.run(req).await),
+        Err(_) => Err(StatusCode::UNAUTHORIZED),
+    }
+}
+
 /// Beams routes, meant to be merged into Patina's router (same
 /// process, same port -- see patina::server::start_server).
 ///
-/// IMPORTANT: these routes are not yet authenticated. Do not expose
-/// this port publicly until the Authelia JWT verification layer is
-/// wired in -- keep it akai-net/WireGuard-only in the meantime, same
-/// as the raw 9P port.
+/// Protected by Authelia JWT verification (see require_auth above) --
+/// every request needs a valid Bearer token with the corten-sync
+/// scope. Still worth keeping this port akai-net/WireGuard-only
+/// rather than fully public, as defense in depth.
 pub fn routes(storage_root: std::path::PathBuf) -> Router {
     let state = Arc::new(BeamsState { storage_root });
     Router::new()
         .route("/beams/push", post(push))
         .route("/beams/pull", get(pull))
         .route("/beams/blob/:hash", get(download_blob).post(upload_blob))
+        .route_layer(axum::middleware::from_fn(require_auth))
         .with_state(state)
 }

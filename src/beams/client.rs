@@ -10,10 +10,10 @@
 //! locally; if applying needs content we don't have, download it
 //! from the peer and re-apply.
 //!
-//! IMPORTANT: no authentication is wired in yet (see beams::mod.rs).
-//! This talks to the peer over plain HTTP -- only point it at a
-//! peer_url reachable over akai-net/WireGuard, never a public one,
-//! until the Authelia JWT layer lands.
+//! Authenticated via a fresh Authelia client_credentials token
+//! fetched at the start of each sync run (see beams::auth) -- no
+//! token caching needed since this is a short-lived CLI invocation,
+//! not a long-running daemon.
 
 use crate::db;
 use serde::{Deserialize, Serialize};
@@ -52,8 +52,23 @@ pub async fn sync(peer_url: &str) -> Result<String, String> {
     let conn = db::init_db().map_err(|e| format!("DB error: {}", e))?;
     let device_id = db::get_or_create_device_id(&conn).map_err(|e| format!("DB error: {}", e))?;
 
-    let (pushed, uploaded) = push(&client, peer_url, &conn, &device_id).await?;
-    let pulled = pull(&client, peer_url, &conn, &device_id).await?;
+    let beams_config = crate::ai::config::load_beams_config();
+    if beams_config.authelia_issuer.is_empty() || beams_config.client_id.is_empty() {
+        return Err(
+            "Beams auth not configured: set authelia_issuer, client_id, client_secret, and audience under [beams] in ~/.config/corten/config.toml"
+                .to_string(),
+        );
+    }
+    let token = crate::beams::auth::get_client_token(
+        &beams_config.authelia_issuer,
+        &beams_config.client_id,
+        &beams_config.client_secret,
+        &beams_config.audience,
+    )
+    .await?;
+
+    let (pushed, uploaded) = push(&client, peer_url, &token, &conn, &device_id).await?;
+    let pulled = pull(&client, peer_url, &token, &conn, &device_id).await?;
 
     Ok(format!(
         "Synced with {}: pushed {} event(s) ({} blob(s) uploaded), pulled {} event(s).",
@@ -64,6 +79,7 @@ pub async fn sync(peer_url: &str) -> Result<String, String> {
 async fn push(
     client: &reqwest::Client,
     peer_url: &str,
+    token: &str,
     conn: &rusqlite::Connection,
     device_id: &str,
 ) -> Result<(usize, usize), String> {
@@ -85,6 +101,7 @@ async fn push(
 
     let resp = client
         .post(format!("{}/beams/push", peer_url))
+        .bearer_auth(token)
         .json(&json!({ "events": outgoing }))
         .send()
         .await
@@ -105,6 +122,7 @@ async fn push(
                     .unwrap_or_default();
                 client
                     .post(format!("{}/beams/blob/{}", peer_url, need.content_hash))
+                    .bearer_auth(token)
                     .query(&[("file_name", file_name)])
                     .body(data)
                     .send()
@@ -118,6 +136,7 @@ async fn push(
         // applied, and should now succeed for the ones that needed it.
         client
             .post(format!("{}/beams/push", peer_url))
+            .bearer_auth(token)
             .json(&json!({ "events": outgoing }))
             .send()
             .await
@@ -131,12 +150,14 @@ async fn push(
 async fn pull(
     client: &reqwest::Client,
     peer_url: &str,
+    token: &str,
     conn: &rusqlite::Connection,
     device_id: &str,
 ) -> Result<usize, String> {
     let since = db::get_cursor(conn, "beams_pulled_cursor");
     let resp = client
         .get(format!("{}/beams/pull", peer_url))
+        .bearer_auth(token)
         .query(&[("since", since.to_string()), ("device_id", device_id.to_string())])
         .send()
         .await
@@ -151,7 +172,7 @@ async fn pull(
         match db::apply_event(conn, event) {
             db::ApplyResult::Applied => applied += 1,
             db::ApplyResult::NeedsContent { content_hash, file_name } => {
-                if download_and_save(client, peer_url, &content_hash, &file_name)
+                if download_and_save(client, peer_url, token, &content_hash, &file_name)
                     .await
                     .is_ok()
                 {
@@ -174,11 +195,13 @@ async fn pull(
 async fn download_and_save(
     client: &reqwest::Client,
     peer_url: &str,
+    token: &str,
     content_hash: &str,
     file_name: &str,
 ) -> Result<(), String> {
     let resp = client
         .get(format!("{}/beams/blob/{}", peer_url, content_hash))
+        .bearer_auth(token)
         .send()
         .await
         .map_err(|e| format!("Blob download failed: {}", e))?;

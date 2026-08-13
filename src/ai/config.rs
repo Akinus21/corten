@@ -132,9 +132,15 @@ port = 3457
 storage_root = ""
 
 # Beams sync configuration (client mode: set peer_url to your Beams
-# server; leave blank if this device only runs as a server)
+# server; leave blank if this device only runs as a server).
+# authelia_issuer and audience are needed on BOTH client and server
+# for auth to work; client_id/client_secret are client-only.
 [beams]
 peer_url = ""
+authelia_issuer = ""
+client_id = ""
+client_secret = ""
+audience = ""
 "#;
     std::fs::write(config_path, default_config)
 }
@@ -158,6 +164,25 @@ pub struct BeamsConfig {
     /// a server, not a syncing client.
     #[serde(default)]
     pub peer_url: String,
+    /// Authelia's base URL (e.g. "https://auth.akinus21.com"). Used
+    /// on the client to request tokens, and on the server to
+    /// validate them against Authelia's published JWKS -- both sides
+    /// need this set for auth to work at all.
+    #[serde(default)]
+    pub authelia_issuer: String,
+    /// OIDC client_id registered in Authelia for the client_credentials
+    /// grant (see the corten-beams client config). Client-side only.
+    #[serde(default)]
+    pub client_id: String,
+    /// OIDC client_secret. Client-side only -- never needed on the
+    /// server, which only verifies tokens, never requests them.
+    #[serde(default)]
+    pub client_secret: String,
+    /// The audience value both sides agree on: the client requests
+    /// it, Authelia stamps it into the issued token, and the server
+    /// checks the token's `aud` claim against it.
+    #[serde(default)]
+    pub audience: String,
 }
 
 /// Load Beams configuration from ~/.config/corten/config.toml
