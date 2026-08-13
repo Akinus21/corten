@@ -202,6 +202,31 @@ fn update_sudoers(exe: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Stop the 9P server's systemd --user service unit (started by
+/// `start_ninep_server_bg`) and clean up the PID file. Called by
+/// `corten unmount` so the user never has to manually run
+/// `systemctl --user stop` or `pkill` themselves.
+pub fn stop_ninep_server() {
+    if let Ok(sudo_user) = std::env::var("SUDO_USER") {
+        if let Some(uid) = get_user_uid(&sudo_user) {
+            let runtime_dir = format!("/run/user/{}", uid);
+            let bus_addr = format!("unix:path={}/bus", runtime_dir);
+            let _ = std::process::Command::new("sudo")
+                .arg("-u")
+                .arg(&sudo_user)
+                .arg("env")
+                .arg(format!("XDG_RUNTIME_DIR={}", runtime_dir))
+                .arg(format!("DBUS_SESSION_BUS_ADDRESS={}", bus_addr))
+                .arg("systemctl")
+                .arg("--user")
+                .arg("stop")
+                .arg("corten-ninep-server.service")
+                .status();
+        }
+    }
+    cleanup_pid_file();
+}
+
 pub fn start_ninep_server_bg() {
     cleanup_pid_file();
 

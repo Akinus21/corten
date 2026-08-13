@@ -19,6 +19,56 @@ use crate::commands::NINEP_PORT;
 
 pub type NinepFid = Arc<Mutex<PathBuf>>;
 
+/// Stable qid.path for a file, derived from its on-disk path. Tag
+/// directories use `100 + tag_id` (small numbers); this uses a much
+/// higher range via a simple FNV-1a hash so files can never collide
+/// with a tag's qid.path.
+fn file_qid_path(file_path: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in file_path.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    // Keep well clear of the 100+tag_id range used by directories.
+    1_000_000_000 + (hash % 1_000_000_000)
+}
+
+/// Find the real on-disk path of a file tagged with `parent_tag_name`
+/// whose basename matches `basename`. `parent_tag_name` is the full
+/// hierarchical tag name of the directory being looked in (e.g.
+/// "school/SE5346-Sys-Arch-and-Des"), matching how tags are actually
+/// stored -- not just the directory's own last path component.
+fn find_file_in_tag(parent_tag_name: &str, basename: &str) -> Option<String> {
+    let conn = db::init_db().ok()?;
+    let file_tags = db::get_all_file_tags(&conn).ok()?;
+    for (file_path, _, ft_tag_name, _) in file_tags {
+        if ft_tag_name == parent_tag_name {
+            let this_basename = std::path::Path::new(&file_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string());
+            if this_basename.as_deref() == Some(basename) {
+                return Some(file_path);
+            }
+        }
+    }
+    None
+}
+
+/// Given a full resolved path like "/school/SomeFile.pdf", split it
+/// into the parent's full hierarchical tag name ("school") and the
+/// file's basename ("SomeFile.pdf"), then look it up. Returns the
+/// real on-disk path if `path` refers to an actual tagged file.
+fn find_file_for_path(path: &PathBuf) -> Option<String> {
+    let parent = path.parent()?;
+    let basename = path.file_name()?.to_string_lossy().to_string();
+    let parent_tag_name = parent
+        .strip_prefix("/")
+        .unwrap_or(parent)
+        .to_string_lossy()
+        .to_string();
+    find_file_in_tag(&parent_tag_name, &basename)
+}
+
 #[derive(Clone)]
 pub struct NinepServer;
 
@@ -90,7 +140,7 @@ impl NinepServer {
                             qid: QId {
                                 typ: QIdType::FILE,
                                 version: 1,
-                                path: 0,
+                                path: file_qid_path(&path),
                             },
                             offset: (entries.len() + 1) as u64,
                             typ: 8,
@@ -274,6 +324,51 @@ impl Filesystem for NinepServer {
     {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
+            // Check for a real tagged file first. A file's path always
+            // contains a "/" too (it's nested under a tag), so relying
+            // on "contains a slash" to mean "directory" previously
+            // misclassified every file as a directory and then failed
+            // tag lookup with ENOENT -- this is why individual files
+            // never worked.
+            if let Some(real_path) = find_file_for_path(&path) {
+                let meta = std::fs::metadata(&real_path).ok();
+                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let mtime_secs = meta
+                    .as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+
+                let qid = QId {
+                    typ: QIdType::FILE,
+                    version: 1,
+                    path: file_qid_path(&real_path),
+                };
+                let stat = Stat {
+                    mode: 0o644 | 0o100000,
+                    uid: 65534,
+                    gid: 65534,
+                    nlink: 1,
+                    rdev: 0,
+                    size,
+                    blksize: 4096,
+                    blocks: (size + 511) / 512,
+                    atime: rs9p::fcall::Time { sec: mtime_secs, nsec: 0 },
+                    mtime: rs9p::fcall::Time { sec: mtime_secs, nsec: 0 },
+                    ctime: rs9p::fcall::Time { sec: mtime_secs, nsec: 0 },
+                    btime_sec: mtime_secs,
+                    btime_nsec: 0,
+                    gen: 0,
+                    data_version: 0,
+                };
+                return Ok(FCall::RGetAttr {
+                    valid: GetAttrMask::ALL,
+                    qid,
+                    stat,
+                });
+            }
+
             let is_dir = path == PathBuf::from("/") || path.to_string_lossy().contains("/");
 
             let path_value = if is_dir {
@@ -384,9 +479,16 @@ impl Filesystem for NinepServer {
         let path = fid.aux.lock().unwrap().clone();
         Box::pin(async move {
             // Determine the qid for this fid. Only return a qid if the
-            // path actually exists in the tag tree. Anything else
-            // (including ".Trash") gets ENOENT.
-            let qid = if path == PathBuf::from("/") {
+            // path actually exists -- either as a real tagged file or
+            // in the tag tree. Anything else (including ".Trash") gets
+            // ENOENT.
+            let qid = if let Some(real_path) = find_file_for_path(&path) {
+                QId {
+                    typ: QIdType::FILE,
+                    version: 1,
+                    path: file_qid_path(&real_path),
+                }
+            } else if path == PathBuf::from("/") {
                 ROOT_QID
             } else {
                 let last = path
@@ -450,32 +552,19 @@ impl Filesystem for NinepServer {
             if path == PathBuf::from("/") {
                 return Ok(FCall::RRead { data: Data(vec![]) });
             }
-            if let Ok(conn) = db::init_db() {
-                if let Ok(file_tags) = db::get_all_file_tags(&conn) {
-                    let file_name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    for (file_path, _, _, _) in file_tags {
-                        let fpath = std::path::Path::new(&file_path);
-                        if fpath.file_name().map(|n| n.to_string_lossy().to_string())
-                            == Some(file_name.clone())
-                        {
-                            match std::fs::read(&file_path) {
-                                Ok(content) => {
-                                    let start = offset as usize;
-                                    let end = (offset as usize + count as usize).min(content.len());
-                                    if start >= content.len() {
-                                        return Ok(FCall::RRead { data: Data(vec![]) });
-                                    }
-                                    return Ok(FCall::RRead {
-                                        data: Data(content[start..end].to_vec()),
-                                    });
-                                }
-                                Err(_) => return Ok(FCall::RRead { data: Data(vec![]) }),
-                            }
+            if let Some(real_path) = find_file_for_path(&path) {
+                match std::fs::read(&real_path) {
+                    Ok(content) => {
+                        let start = offset as usize;
+                        let end = (offset as usize + count as usize).min(content.len());
+                        if start >= content.len() {
+                            return Ok(FCall::RRead { data: Data(vec![]) });
                         }
+                        return Ok(FCall::RRead {
+                            data: Data(content[start..end].to_vec()),
+                        });
                     }
+                    Err(_) => return Ok(FCall::RRead { data: Data(vec![]) }),
                 }
             }
             Ok(FCall::RRead { data: Data(vec![]) })
@@ -649,7 +738,27 @@ fn resolve_one(path: &PathBuf, name: &str) -> std::result::Result<(PathBuf, QId)
                         path: id,
                     },
                 )),
-                None => Err(Error::No(ENOENT)),
+                None => {
+                    // Not a tag directory -- check whether it's an
+                    // actual tagged file in this directory before
+                    // giving up.
+                    let parent_tag_name = path
+                        .strip_prefix("/")
+                        .unwrap_or(path)
+                        .to_string_lossy()
+                        .to_string();
+                    match find_file_in_tag(&parent_tag_name, name) {
+                        Some(real_path) => Ok((
+                            child_path,
+                            QId {
+                                typ: QIdType::FILE,
+                                version: 1,
+                                path: file_qid_path(&real_path),
+                            },
+                        )),
+                        None => Err(Error::No(ENOENT)),
+                    }
+                }
             }
         }
     }
