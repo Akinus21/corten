@@ -243,8 +243,9 @@ pub fn start_ninep_server_bg() {
             let mut cmd = std::process::Command::new("sudo");
             cmd.arg("-u")
                 .arg(&sudo_user)
-                .env("XDG_RUNTIME_DIR", &runtime_dir)
-                .env("DBUS_SESSION_BUS_ADDRESS", &bus_addr)
+                .arg("env")
+                .arg(format!("XDG_RUNTIME_DIR={}", runtime_dir))
+                .arg(format!("DBUS_SESSION_BUS_ADDRESS={}", bus_addr))
                 .arg("systemd-run")
                 .arg("--user")
                 .arg("--scope")
