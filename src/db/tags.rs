@@ -5,6 +5,7 @@
 //! Each component tag can have its own description.
 
 use rusqlite::{Connection, Result};
+use serde_json::json;
 
 /// Parse a tag path into its component parts.
 /// Handles both `/` and `.` as separators.
@@ -42,6 +43,11 @@ pub fn create_tag(conn: &Connection, name: &str, description: &str) -> Result<i6
         [name],
         |row| row.get(0),
     )?;
+    let _ = crate::db::sync::log_event(
+        conn,
+        "create_tag",
+        &json!({ "name": name, "description": description }),
+    );
     Ok(id)
 }
 
@@ -141,6 +147,11 @@ pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str)
         "UPDATE tags SET name = ?1, description = ?2 WHERE id = ?3",
         [name, description, &tag_id.to_string()],
     )?;
+    let _ = crate::db::sync::log_event(
+        conn,
+        "update_tag",
+        &json!({ "tag_id": tag_id, "name": name, "description": description }),
+    );
     Ok(())
 }
 
@@ -155,6 +166,7 @@ pub fn delete_tag(conn: &Connection, name: &str) -> Result<()> {
             "DELETE FROM tags WHERE id = ?1",
             [&tag_id.to_string()],
         )?;
+        let _ = crate::db::sync::log_event(conn, "delete_tag", &json!({ "name": name }));
     }
     Ok(())
 }
@@ -185,13 +197,15 @@ pub fn get_tag_by_name(conn: &Connection, name: &str) -> Result<Option<(i64, Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::schema::{CREATE_TAGS_TABLE, CREATE_FILE_TAGS_TABLE};
+    use crate::db::schema::{CREATE_TAGS_TABLE, CREATE_FILE_TAGS_TABLE, CREATE_CONFIG_TABLE, CREATE_SYNC_LOG_TABLE};
 
     // Helper to create an in-memory DB with schema
     fn create_test_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute(CREATE_TAGS_TABLE, []).unwrap();
         conn.execute(CREATE_FILE_TAGS_TABLE, []).unwrap();
+        conn.execute(CREATE_CONFIG_TABLE, []).unwrap();
+        conn.execute(CREATE_SYNC_LOG_TABLE, []).unwrap();
         conn
     }
 

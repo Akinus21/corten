@@ -1,6 +1,7 @@
 //! File registration and tag associations
 
 use rusqlite::{Connection, Result};
+use serde_json::json;
 
 use crate::db::tags::{get_or_create_tag, parse_tag_path, tag_exists};
 
@@ -10,7 +11,40 @@ pub fn tag_file(conn: &Connection, file_path: &str, tag_id: i64) -> Result<()> {
         "INSERT OR IGNORE INTO file_tags (file_path, tag_id) VALUES (?1, ?2)",
         [file_path, &tag_id.to_string()],
     )?;
+    log_file_tag_event(conn, "tag_file", file_path, tag_id);
     Ok(())
+}
+
+/// Log a tag_file/untag_file sync event, identifying the file by
+/// content hash (stable across devices) plus enough metadata (name,
+/// size) that a peer without this content yet knows what it would be
+/// fetching. Best-effort: if hashing fails (file already gone, etc.)
+/// the sync event is just skipped rather than failing the whole
+/// tag/untag operation.
+fn log_file_tag_event(conn: &Connection, operation: &str, file_path: &str, tag_id: i64) {
+    let tag_name = conn
+        .query_row("SELECT name FROM tags WHERE id = ?1", [tag_id], |row| row.get::<_, String>(0))
+        .ok();
+    let Some(tag_name) = tag_name else { return };
+
+    let path = std::path::Path::new(file_path);
+    let Some(content_hash) = crate::db::hash::hash_file_content(path) else { return };
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+
+    let _ = crate::db::sync::log_event(
+        conn,
+        operation,
+        &json!({
+            "content_hash": content_hash,
+            "tag_name": tag_name,
+            "file_name": file_name,
+            "size": size,
+        }),
+    );
 }
 
 /// Tag a file with a hierarchical tag and all its parent component tags.
@@ -111,6 +145,7 @@ pub fn untag_file(conn: &Connection, file_path: &str, tag_name: &str) -> Result<
             "DELETE FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
             [file_path, &tag_id.to_string()],
         )?;
+        log_file_tag_event(conn, "untag_file", file_path, tag_id);
     }
     
     Ok(())
@@ -133,7 +168,7 @@ pub fn get_all_file_tags(conn: &Connection) -> Result<Vec<(String, i64, String, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::schema::{CREATE_TAGS_TABLE, CREATE_FILE_TAGS_TABLE};
+    use crate::db::schema::{CREATE_TAGS_TABLE, CREATE_FILE_TAGS_TABLE, CREATE_CONFIG_TABLE, CREATE_SYNC_LOG_TABLE};
     use crate::db::tags::create_tag;
 
     // Helper to create an in-memory DB with schema
@@ -141,6 +176,8 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute(CREATE_TAGS_TABLE, []).unwrap();
         conn.execute(CREATE_FILE_TAGS_TABLE, []).unwrap();
+        conn.execute(CREATE_CONFIG_TABLE, []).unwrap();
+        conn.execute(CREATE_SYNC_LOG_TABLE, []).unwrap();
         conn
     }
 
