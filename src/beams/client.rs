@@ -106,6 +106,11 @@ async fn push(
         .send()
         .await
         .map_err(|e| format!("Push request failed: {}", e))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Push failed: HTTP {} - {}", status, body));
+    }
     let result: PushResponse = resp
         .json()
         .await
@@ -162,6 +167,11 @@ async fn pull(
         .send()
         .await
         .map_err(|e| format!("Pull request failed: {}", e))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Pull failed: HTTP {} - {}", status, body));
+    }
     let result: PullResponse = resp
         .json()
         .await
