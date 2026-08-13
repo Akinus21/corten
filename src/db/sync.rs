@@ -89,6 +89,18 @@ pub fn log_event(conn: &Connection, operation: &str, payload: &Value) -> Result<
     Ok(())
 }
 
+/// Where uploaded/downloaded blobs land before being tagged --
+/// matches the same convention used by the 9P server's managed
+/// storage and beams's upload/download handlers.
+fn staging_dir() -> std::path::PathBuf {
+    let root = if let Ok(r) = std::env::var("CORTEN_STORAGE_ROOT") {
+        std::path::PathBuf::from(r)
+    } else {
+        crate::ai::config::get_real_home_dir().join(".local/share/corten/files")
+    };
+    root.join("_synced")
+}
+
 /// Get sync log entries after `since_id`, excluding events that
 /// originated from `exclude_device_id` (so a peer doesn't get handed
 /// back its own events when pulling). Used by the sync push/pull
@@ -198,7 +210,22 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
 
             let local_path = crate::db::files::find_file_by_content_hash(conn, content_hash)
                 .ok()
-                .flatten();
+                .flatten()
+                .or_else(|| {
+                    // Not tagged anywhere yet, but might already be
+                    // sitting in the sync staging area from a prior
+                    // upload/download in this same sync run (upload_blob
+                    // and download_and_save both only write bytes, they
+                    // don't create a file_tags row -- that only happens
+                    // here, once we know which tag to attach it to).
+                    let file_name = event.payload.get("file_name").and_then(|v| v.as_str())?;
+                    let staged = staging_dir().join(file_name);
+                    if crate::db::hash::hash_file_content(&staged).as_deref() == Some(content_hash) {
+                        Some(staged.to_string_lossy().to_string())
+                    } else {
+                        None
+                    }
+                });
 
             match (event.operation.as_str(), local_path) {
                 ("untag_file", Some(path)) => {

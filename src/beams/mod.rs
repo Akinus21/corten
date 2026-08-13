@@ -65,7 +65,7 @@ struct NeedEntry {
     file_name: String,
 }
 
-async fn push(Json(input): Json<PushIn>) -> Response {
+async fn push(State(state): State<Arc<BeamsState>>, Json(input): Json<PushIn>) -> Response {
     let conn = match db::init_db() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("DB error: {}", e)),
@@ -91,6 +91,29 @@ async fn push(Json(input): Json<PushIn>) -> Response {
         match db::sync::apply_event(&conn, &event) {
             ApplyResult::Applied => applied += 1,
             ApplyResult::NeedsContent { content_hash, file_name } => {
+                // The client may have already uploaded this exact
+                // content via upload_blob on a prior attempt in the
+                // same sync run -- that endpoint only writes bytes to
+                // the staging area, it doesn't create a file_tags row
+                // (it has no tag context). Check the staging path
+                // directly before asking for another upload.
+                let staged_path = state.storage_root.join("_synced").join(&file_name);
+                let staged_matches = db::hash::hash_file_content(&staged_path).as_deref()
+                    == Some(content_hash.as_str());
+
+                if staged_matches {
+                    let tag_name = event.payload.get("tag_name").and_then(|v| v.as_str());
+                    let tagged = tag_name.and_then(|tn| {
+                        let tag_id = db::tags::get_or_create_tag(&conn, tn, "").ok()?;
+                        let path_str = staged_path.to_string_lossy().to_string();
+                        db::files::tag_file(&conn, &path_str, tag_id).ok()
+                    });
+                    if tagged.is_some() {
+                        applied += 1;
+                        continue;
+                    }
+                }
+
                 needs.push(NeedEntry { content_hash, file_name });
             }
             ApplyResult::Skipped => {}
