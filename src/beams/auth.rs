@@ -134,10 +134,9 @@ pub async fn get_client_token(
     let client = reqwest::Client::new();
     let resp = client
         .post(&discovery.token_endpoint)
+        .basic_auth(client_id, Some(client_secret))
         .form(&[
             ("grant_type", "client_credentials"),
-            ("client_id", client_id),
-            ("client_secret", client_secret),
             ("scope", "corten-sync"),
             ("audience", audience),
         ])
