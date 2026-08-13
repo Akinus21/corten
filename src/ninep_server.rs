@@ -1,7 +1,7 @@
 #![cfg(feature = "ninep")]
 
 use crate::db;
-use rs9p::fcall::{FCall, QId, QIdType, Stat, Data, DirEntry, DirEntryData, GetAttrMask};
+use rs9p::fcall::{FCall, QId, QIdType, Stat, Data, DirEntry, DirEntryData, GetAttrMask, SetAttrMask, SetAttr};
 use rs9p::srv::{Filesystem, FId};
 use rs9p::{Result, errno::{ENOENT, ENOTEMPTY, EPERM}, Error};
 use std::future::Future;
@@ -488,6 +488,44 @@ impl Filesystem for NinepServer {
                 qid,
                 stat,
             })
+        })
+    }
+
+    /// Set file attributes (9P2000.L). `cp`, `touch`, and similar
+    /// tools call this after create/open (e.g. to truncate to a
+    /// known size or set timestamps) and treat a hard failure here as
+    /// fatal -- even if the preceding TlCreate succeeded. Previously
+    /// this had no override at all and defaulted to EOPNOTSUPP,
+    /// which silently broke every `cp` into the mount even though
+    /// file creation itself worked.
+    ///
+    /// We honor SIZE (truncate the real file) since that's the one
+    /// that actually matters for correctness; mode/uid/gid/timestamps
+    /// are accepted as a no-op rather than rejected, since this is a
+    /// virtual tag filesystem with placeholder ownership, not a real
+    /// POSIX filesystem with meaningful per-file permissions.
+    fn rsetattr<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        fid: &'life1 FId<Self::FId>,
+        valid: SetAttrMask,
+        stat: &SetAttr,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        let path = fid.aux.lock().unwrap().clone();
+        let size = stat.size;
+        Box::pin(async move {
+            if valid.contains(SetAttrMask::SIZE) {
+                if let Some(real_path) = find_file_for_path(&path) {
+                    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&real_path) {
+                        let _ = file.set_len(size);
+                    }
+                }
+            }
+            Ok(FCall::RSetAttr)
         })
     }
 
