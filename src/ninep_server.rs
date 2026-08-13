@@ -92,16 +92,18 @@ fn find_tag_id(full_tag_name: &str) -> Option<i64> {
 /// instead, or (b) relocate it into ~/Documents and index it, so a
 /// duplicate is never left sitting here.
 fn managed_storage_dir(tag_id: i64) -> PathBuf {
-    db::get_db_path()
-        .parent()
-        .unwrap_or(&PathBuf::from("."))
-        .join("files")
-        .join(tag_id.to_string())
+    managed_storage_root().join(tag_id.to_string())
 }
 
 /// Root of the managed storage tree, used to recognize "this real
 /// path is one we just staged" vs. an already-indexed real file.
+/// Overridable via CORTEN_STORAGE_ROOT (same env var Patina uses) for
+/// the server deployment, where storage should be the mounted bulk
+/// volume rather than a path next to the small DB file.
 fn managed_storage_root() -> PathBuf {
+    if let Ok(root) = std::env::var("CORTEN_STORAGE_ROOT") {
+        return PathBuf::from(root).join("files");
+    }
     db::get_db_path()
         .parent()
         .unwrap_or(&PathBuf::from("."))
@@ -147,15 +149,21 @@ fn scan_and_hash_dir(dir: &std::path::Path, index: &mut HashMap<u64, String>) {
     }
 }
 
-/// Build the startup content-hash index by scanning ~/Documents and
-/// ~/Downloads. This is what lets a `cp` into the mount recognize
-/// "this content already exists as a real file" instead of always
-/// creating a duplicate.
+/// Build the startup content-hash index. On the desktop this scans
+/// ~/Documents and ~/Downloads (letting a `cp` into the mount
+/// recognize "this content already exists" instead of duplicating).
+/// When CORTEN_STORAGE_ROOT is set (server deployment), it indexes
+/// that whole tree instead, since that's where all real files live
+/// there -- there's no meaningful ~/Documents on a server.
 fn build_hash_index() -> HashMap<u64, String> {
     let mut index = HashMap::new();
-    let home = crate::ai::config::get_real_home_dir();
-    scan_and_hash_dir(&home.join("Documents"), &mut index);
-    scan_and_hash_dir(&home.join("Downloads"), &mut index);
+    if let Ok(root) = std::env::var("CORTEN_STORAGE_ROOT") {
+        scan_and_hash_dir(&PathBuf::from(root), &mut index);
+    } else {
+        let home = crate::ai::config::get_real_home_dir();
+        scan_and_hash_dir(&home.join("Documents"), &mut index);
+        scan_and_hash_dir(&home.join("Downloads"), &mut index);
+    }
     index
 }
 
@@ -200,11 +208,16 @@ fn finalize_staged_file(staged_path: &str, tag_id: i64, hash_index: &Arc<Mutex<H
         }
     }
 
-    // Genuinely new content: relocate out of managed storage into
-    // ~/Documents so nothing is left duplicated in staging, and index
-    // it so future copies of this same content get deduped.
-    let home = crate::ai::config::get_real_home_dir();
-    let documents_dir = home.join("Documents");
+    // Genuinely new content: relocate out of managed storage so
+    // nothing is left duplicated in staging, and index it so future
+    // copies of this same content get deduped. Desktop: ~/Documents.
+    // Server (CORTEN_STORAGE_ROOT set): <root>/uploads, since there's
+    // no meaningful ~/Documents there.
+    let documents_dir = if let Ok(root) = std::env::var("CORTEN_STORAGE_ROOT") {
+        PathBuf::from(root).join("uploads")
+    } else {
+        crate::ai::config::get_real_home_dir().join("Documents")
+    };
     if std::fs::create_dir_all(&documents_dir).is_err() {
         return;
     }

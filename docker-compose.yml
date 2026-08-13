@@ -1,0 +1,48 @@
+# Corten Beams server: ninep-server (remote 9P mount target for
+# clients) and patina (web UI) as separate services, sharing the same
+# SQLite DB and real file storage.
+#
+# Before running: set CORTEN_BULK_STORAGE_PATH to your actual mounted
+# bulk storage path on the host, either in a .env file next to this
+# compose file or in your shell environment. e.g.:
+#   CORTEN_BULK_STORAGE_PATH=/mnt/hetzner-bulk/corten
+#
+# Patina should sit behind your existing Caddy + Authelia reverse
+# proxy (like every other web-facing service in the homelab) rather
+# than being exposed directly -- the port mapping below is for local/
+# akai-net-only access; front it with Caddy for anything public.
+#
+# ninep-server's 9564 is a raw 9P/TCP port, not HTTP -- it should
+# only be reachable over akai-net (WireGuard), never exposed publicly.
+
+services:
+  corten-ninep:
+    build: .
+    container_name: corten-ninep
+    command: ["ninep-server"]
+    environment:
+      - CORTEN_DB_PATH=/data/corten.db
+      - CORTEN_STORAGE_ROOT=/storage
+    volumes:
+      - corten-data:/data
+      - ${CORTEN_BULK_STORAGE_PATH}:/storage
+    ports:
+      - "9564:9564"
+    restart: unless-stopped
+
+  corten-patina:
+    build: .
+    container_name: corten-patina
+    command: ["patina", "serve"]
+    environment:
+      - CORTEN_DB_PATH=/data/corten.db
+      - CORTEN_STORAGE_ROOT=/storage
+    volumes:
+      - corten-data:/data
+      - ${CORTEN_BULK_STORAGE_PATH}:/storage
+    ports:
+      - "3457:3457"
+    restart: unless-stopped
+
+volumes:
+  corten-data:
