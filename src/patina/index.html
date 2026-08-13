@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Patina</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; display: flex; height: 100vh; background: #1a1a1a; color: #ddd; }
+  #sidebar { width: 280px; background: #141414; border-right: 1px solid #333; overflow-y: auto; padding: 12px; box-sizing: border-box; }
+  #main { flex: 1; padding: 20px; overflow-y: auto; }
+  .tag-item { padding: 6px 8px; cursor: pointer; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tag-item:hover { background: #2a2a2a; }
+  .tag-item.active { background: #34506e; }
+  .tag-actions { float: right; opacity: 0.5; font-size: 0.8em; }
+  .tag-actions:hover { opacity: 1; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #2a2a2a; }
+  th { color: #999; font-weight: normal; font-size: 0.85em; }
+  button { background: #2a2a2a; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 0.85em; }
+  button:hover { background: #3a3a3a; }
+  input, textarea { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: 6px; }
+  #new-tag-form { margin-top: 12px; border-top: 1px solid #333; padding-top: 12px; }
+  #new-tag-form input { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+  #drop-zone { border: 2px dashed #444; border-radius: 8px; padding: 24px; text-align: center; color: #888; margin-bottom: 16px; }
+  #drop-zone.dragover { border-color: #34506e; color: #ddd; background: #1f2937; }
+  .row-actions button { margin-right: 4px; }
+  h2 { margin-top: 0; }
+  #settings-btn { display: block; width: 100%; margin-top: 10px; }
+  #settings-modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); align-items: center; justify-content: center; }
+  #settings-modal.open { display: flex; }
+  #settings-box { background: #1f1f1f; border: 1px solid #444; border-radius: 8px; padding: 20px; width: 320px; }
+  #settings-box label { display: block; margin-top: 10px; font-size: 0.85em; color: #999; }
+  #settings-box input { width: 100%; box-sizing: border-box; }
+  #settings-box .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <div id="tag-tree"></div>
+  <form id="new-tag-form">
+    <input id="new-tag-name" placeholder="new-tag-name" required>
+    <input id="new-tag-desc" placeholder="description" required>
+    <button type="submit">+ Create Tag</button>
+  </form>
+  <button id="settings-btn" onclick="openSettings()">⚙ Settings</button>
+</div>
+
+<div id="settings-modal">
+  <div id="settings-box">
+    <h3 style="margin-top:0">Corten Settings</h3>
+    <label>Patina port</label>
+    <input id="settings-port" type="number">
+    <label>Storage root (blank = default)</label>
+    <input id="settings-storage-root" placeholder="/path/to/bulk/storage">
+    <div class="row">
+      <button onclick="closeSettings()">Cancel</button>
+      <button onclick="saveSettings()">Save</button>
+    </div>
+  </div>
+</div>
+
+<div id="main">
+  <h2 id="current-tag-name">Select a tag</h2>
+  <div id="drop-zone" style="display:none">Drag files here, or <label style="text-decoration:underline;cursor:pointer">click to upload<input type="file" id="file-input" style="display:none" multiple></label></div>
+  <table id="file-table" style="display:none">
+    <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead>
+    <tbody id="file-rows"></tbody>
+  </table>
+</div>
+
+<script>
+let tags = [];
+let currentTagId = null;
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: res.statusText }));
+    alert('Error: ' + (body.error || res.statusText));
+    throw new Error(body.error || res.statusText);
+  }
+  const ct = res.headers.get('content-type') || '';
+  return ct.includes('application/json') ? res.json() : res;
+}
+
+function buildTree(flatTags) {
+  const tree = {};
+  for (const t of flatTags) {
+    const parts = t.name.split('/');
+    let node = tree;
+    let pathSoFar = '';
+    for (let i = 0; i < parts.length; i++) {
+      pathSoFar = pathSoFar ? pathSoFar + '/' + parts[i] : parts[i];
+      if (!node[parts[i]]) node[parts[i]] = { children: {}, tag: null };
+      if (i === parts.length - 1) {
+        const match = flatTags.find(x => x.name === pathSoFar);
+        node[parts[i]].tag = match || t;
+      }
+      node = node[parts[i]].children;
+    }
+  }
+  return tree;
+}
+
+function renderTree(node, container, depth) {
+  for (const key of Object.keys(node).sort()) {
+    const entry = node[key];
+    const div = document.createElement('div');
+    div.className = 'tag-item' + (entry.tag && entry.tag.id === currentTagId ? ' active' : '');
+    div.style.paddingLeft = (10 + depth * 14) + 'px';
+    div.textContent = key;
+    if (entry.tag) {
+      const actions = document.createElement('span');
+      actions.className = 'tag-actions';
+      actions.innerHTML = ' ✎ ✕';
+      actions.title = 'edit / delete';
+      actions.onclick = (e) => {
+        e.stopPropagation();
+        const choice = prompt('Type "edit" to edit description, "delete" to delete tag:', 'edit');
+        if (choice === 'edit') editTag(entry.tag);
+        else if (choice === 'delete') deleteTag(entry.tag);
+      };
+      div.appendChild(actions);
+      div.onclick = () => selectTag(entry.tag.id, entry.tag.name);
+    }
+    container.appendChild(div);
+    renderTree(entry.children, container, depth + 1);
+  }
+}
+
+async function loadTags() {
+  tags = await api('/api/tags');
+  const container = document.getElementById('tag-tree');
+  container.innerHTML = '';
+  renderTree(buildTree(tags), container, 0);
+}
+
+async function editTag(tag) {
+  const desc = prompt('New description for "' + tag.name + '":', tag.description);
+  if (desc === null) return;
+  await api('/api/tags/' + tag.id, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: tag.name, description: desc }),
+  });
+  loadTags();
+}
+
+async function deleteTag(tag) {
+  if (!confirm('Delete tag "' + tag.name + '"? (must be empty of files and nested tags)')) return;
+  await api('/api/tags/' + tag.id, { method: 'DELETE' });
+  loadTags();
+}
+
+document.getElementById('new-tag-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = document.getElementById('new-tag-name').value.trim();
+  const description = document.getElementById('new-tag-desc').value.trim();
+  if (!name || !description) return;
+  await api('/api/tags', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, description }),
+  });
+  document.getElementById('new-tag-name').value = '';
+  document.getElementById('new-tag-desc').value = '';
+  loadTags();
+});
+
+async function selectTag(id, name) {
+  currentTagId = id;
+  document.getElementById('current-tag-name').textContent = name;
+  document.getElementById('drop-zone').style.display = 'block';
+  document.getElementById('file-table').style.display = 'table';
+  loadTags();
+  loadFiles();
+}
+
+async function loadFiles() {
+  if (currentTagId === null) return;
+  const files = await api('/api/tags/' + currentTagId + '/files');
+  const rows = document.getElementById('file-rows');
+  rows.innerHTML = '';
+  for (const f of files) {
+    const tr = document.createElement('tr');
+    const modified = f.modified ? new Date(f.modified * 1000).toLocaleString() : '';
+    tr.innerHTML = `
+      <td>${f.broken ? '⚠️ ' : ''}${f.name}</td>
+      <td>${(f.size / 1024).toFixed(1)} KB</td>
+      <td>${modified}</td>
+      <td class="row-actions"></td>
+    `;
+    const actions = tr.querySelector('.row-actions');
+
+    const dl = document.createElement('button');
+    dl.textContent = 'Download';
+    dl.onclick = () => downloadFile(f.file_path, f.name);
+    actions.appendChild(dl);
+
+    const rn = document.createElement('button');
+    rn.textContent = 'Rename';
+    rn.onclick = () => renameFile(f.file_path, f.name);
+    actions.appendChild(rn);
+
+    const cp = document.createElement('button');
+    cp.textContent = 'Copy to...';
+    cp.onclick = () => copyFile(f.file_path);
+    actions.appendChild(cp);
+
+    const mv = document.createElement('button');
+    mv.textContent = 'Move to...';
+    mv.onclick = () => moveFile(f.file_path);
+    actions.appendChild(mv);
+
+    const rm = document.createElement('button');
+    rm.textContent = 'Remove';
+    rm.onclick = () => removeFile(f.file_path);
+    actions.appendChild(rm);
+
+    rows.appendChild(tr);
+  }
+}
+
+async function downloadFile(file_path, name) {
+  const res = await fetch('/api/files/download', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_path }),
+  });
+  if (!res.ok) { alert('Download failed'); return; }
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+}
+
+function pickTag(promptText) {
+  const name = prompt(promptText + '\n\nAvailable tags:\n' + tags.map(t => t.name).join('\n'));
+  if (!name) return null;
+  const match = tags.find(t => t.name === name.trim());
+  if (!match) { alert('No such tag: ' + name); return null; }
+  return match.id;
+}
+
+async function moveFile(file_path) {
+  const to = pickTag('Move to which tag?');
+  if (to === null) return;
+  await api('/api/files/move', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_path, from_tag_id: currentTagId, to_tag_id: to }),
+  });
+  loadFiles();
+}
+
+async function copyFile(file_path) {
+  const to = pickTag('Copy to which tag?');
+  if (to === null) return;
+  await api('/api/files/copy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_path, to_tag_id: to }),
+  });
+  loadFiles();
+}
+
+async function renameFile(file_path, oldName) {
+  const newName = prompt('New name:', oldName);
+  if (!newName || newName === oldName) return;
+  await api('/api/files/rename', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_path, new_name: newName }),
+  });
+  loadFiles();
+}
+
+async function removeFile(file_path) {
+  if (!confirm('Remove from this tag? (file stays wherever it lives, just untagged here)')) return;
+  await api('/api/tags/' + currentTagId + '/remove', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_path }),
+  });
+  loadFiles();
+}
+
+async function uploadFiles(fileList) {
+  for (const file of fileList) {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    await fetch('/api/tags/' + currentTagId + '/upload', { method: 'POST', body: form });
+  }
+  loadFiles();
+}
+
+const dropZone = document.getElementById('drop-zone');
+dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  uploadFiles(e.dataTransfer.files);
+});
+document.getElementById('file-input').addEventListener('change', (e) => uploadFiles(e.target.files));
+
+async function openSettings() {
+  const settings = await api('/api/settings');
+  document.getElementById('settings-port').value = settings.port;
+  document.getElementById('settings-storage-root').value = settings.storage_root;
+  document.getElementById('settings-modal').classList.add('open');
+}
+
+function closeSettings() {
+  document.getElementById('settings-modal').classList.remove('open');
+}
+
+async function saveSettings() {
+  const port = parseInt(document.getElementById('settings-port').value, 10);
+  const storage_root = document.getElementById('settings-storage-root').value;
+  const result = await api('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ port, storage_root }),
+  });
+  alert(result.note || 'Saved.');
+  closeSettings();
+}
+
+loadTags();
+</script>
+</body>
+</html>

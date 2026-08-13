@@ -1,5 +1,5 @@
 use rusqlite::{Connection, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::ffi::CStr;
 
@@ -39,7 +39,7 @@ pub fn get_real_home_dir() -> PathBuf {
 }
 
 /// Configuration for Ollama AI integration.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct OllamaConfig {
     pub base_url: String,
     pub model: String,
@@ -125,17 +125,26 @@ auto_tag_threshold = 0.85
 # Mount configuration
 [mount]
 mount_point = "/mnt/corten"
+
+# Patina web UI configuration
+[patina]
+port = 3457
+storage_root = ""
 "#;
     std::fs::write(config_path, default_config)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct Config {
+    #[serde(default)]
     ollama: OllamaConfig,
+    #[serde(default)]
     mount: MountConfig,
+    #[serde(default)]
+    patina: PatinaConfig,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MountConfig {
     pub mount_point: String,
 }
@@ -146,6 +155,82 @@ impl Default for MountConfig {
             mount_point: "/mnt/corten".to_string(),
         }
     }
+}
+
+/// Configuration for the Patina web UI/API server.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PatinaConfig {
+    pub port: u16,
+    /// Empty string means "use the default (alongside the DB)",
+    /// computed at runtime -- lets the config file stay portable
+    /// across machines without a hardcoded absolute path unless the
+    /// user explicitly wants one (e.g. pointing at a bulk storage
+    /// mount on the Beams server).
+    pub storage_root: String,
+}
+
+impl Default for PatinaConfig {
+    fn default() -> Self {
+        Self {
+            port: 3457,
+            storage_root: String::new(),
+        }
+    }
+}
+
+/// Load Patina configuration from ~/.config/corten/config.toml
+pub fn load_patina_config() -> PatinaConfig {
+    let config_path = get_config_path();
+
+    if !config_path.exists() {
+        if let Err(e) = create_default_config(&config_path) {
+            eprintln!("Warning: failed to create default config: {}", e);
+        }
+        return PatinaConfig::default();
+    }
+
+    let contents = match std::fs::read_to_string(&config_path) {
+        Ok(c) => c,
+        Err(_) => return PatinaConfig::default(),
+    };
+
+    toml::from_str(&contents)
+        .map(|config: Config| config.patina)
+        .unwrap_or_default()
+}
+
+/// Save Patina configuration to ~/.config/corten/config.toml,
+/// preserving the other sections (ollama/mount) as they currently
+/// are on disk. This is what backs Patina's own settings panel being
+/// able to edit corten's config from the web UI.
+pub fn save_patina_config(patina: &PatinaConfig) -> std::io::Result<()> {
+    let config_path = get_config_path();
+
+    let mut config = if config_path.exists() {
+        std::fs::read_to_string(&config_path)
+            .ok()
+            .and_then(|c| toml::from_str::<Config>(&c).ok())
+            .unwrap_or_else(|| Config {
+                ollama: OllamaConfig::default(),
+                mount: MountConfig::default(),
+                patina: PatinaConfig::default(),
+            })
+    } else {
+        Config {
+            ollama: OllamaConfig::default(),
+            mount: MountConfig::default(),
+            patina: PatinaConfig::default(),
+        }
+    };
+    config.patina = patina.clone();
+
+    let serialized = toml::to_string_pretty(&config)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+
+    if let Some(parent) = config_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&config_path, serialized)
 }
 
 /// Get all tags from the database formatted for prompt injection.

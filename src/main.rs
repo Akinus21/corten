@@ -5,6 +5,7 @@ mod ingest;
 mod logging;
 mod models;
 mod mcp;
+mod patina;
 mod suggest;
 mod watcher;
 
@@ -406,6 +407,25 @@ fn main() {
             tokio::runtime::Runtime::new()
                 .unwrap()
                 .block_on(commands::cmd_mcp(port));
+        }
+        "patina" => {
+            match args.get(2).map(|s| s.as_str()) {
+                Some("start") => commands::start_patina(),
+                Some("stop") => commands::stop_patina(),
+                Some("status") => commands::patina_status(),
+                Some("serve") => {
+                    tokio::runtime::Runtime::new()
+                        .unwrap()
+                        .block_on(commands::cmd_patina_serve());
+                }
+                _ => {
+                    eprintln!("Usage: corten patina <start|stop|status>");
+                    eprintln!("  start  - start the Patina web UI (background service)");
+                    eprintln!("  stop   - stop the Patina web UI");
+                    eprintln!("  status - show whether Patina is running");
+                    std::process::exit(1);
+                }
+            }
         }
         "upgrade" => {
             logging::info("corten upgrade: starting brew update && brew upgrade corten");

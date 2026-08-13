@@ -653,3 +653,86 @@ pub fn cmd_files(query: &str) {
 pub async fn cmd_mcp(port: u16) {
     crate::mcp::server::start_server(port).await;
 }
+
+/// The actual blocking Patina server process. This is what the
+/// systemd unit's ExecStart runs; `corten patina start` installs and
+/// starts that unit rather than running this directly, so the server
+/// keeps running after the invoking terminal closes.
+pub async fn cmd_patina_serve() {
+    let config = crate::ai::config::load_patina_config();
+    crate::patina::server::start_server(config.port).await;
+}
+
+const PATINA_UNIT_NAME: &str = "corten-patina.service";
+
+/// Install (if needed) and start the Patina systemd --user service.
+/// Patina never needs root, so unlike the 9P server this runs
+/// entirely as the invoking user -- no sudo re-exec required.
+pub fn start_patina() {
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("Could not determine corten executable path: {}", e);
+            return;
+        }
+    };
+
+    let unit_dir = crate::ai::config::get_real_home_dir()
+        .join(".config")
+        .join("systemd")
+        .join("user");
+    if let Err(e) = std::fs::create_dir_all(&unit_dir) {
+        eprintln!("Could not create systemd user unit directory: {}", e);
+        return;
+    }
+    let unit_path = unit_dir.join(PATINA_UNIT_NAME);
+    let unit_contents = format!(
+        "[Unit]\nDescription=Corten Patina web UI\n\n[Service]\nType=simple\nExecStart={} patina serve\nRestart=on-failure\n",
+        exe.to_string_lossy(),
+    );
+    if let Err(e) = std::fs::write(&unit_path, unit_contents) {
+        eprintln!("Could not write Patina systemd unit: {}", e);
+        return;
+    }
+
+    let systemctl = |args: &[&str]| -> bool {
+        std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+
+    systemctl(&["daemon-reload"]);
+    if systemctl(&["restart", PATINA_UNIT_NAME]) {
+        let config = crate::ai::config::load_patina_config();
+        println!("Patina started on port {}.", config.port);
+    } else {
+        eprintln!("Failed to start Patina. Check: systemctl --user status {}", PATINA_UNIT_NAME);
+    }
+}
+
+pub fn stop_patina() {
+    let stopped = std::process::Command::new("systemctl")
+        .arg("--user")
+        .arg("stop")
+        .arg(PATINA_UNIT_NAME)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if stopped {
+        println!("Patina stopped.");
+    } else {
+        eprintln!("Patina was not running (or failed to stop).");
+    }
+}
+
+pub fn patina_status() {
+    let _ = std::process::Command::new("systemctl")
+        .arg("--user")
+        .arg("status")
+        .arg(PATINA_UNIT_NAME)
+        .arg("--no-pager")
+        .status();
+}
