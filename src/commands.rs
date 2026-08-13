@@ -224,61 +224,134 @@ pub fn start_ninep_server_bg() {
     let ninep_log = crate::logging::log_path();
     let ninep_log_str = ninep_log.to_string_lossy().to_string();
 
-    // Launch via `systemd-run --user --scope` (as the target user) so
-    // the server lives in a transient scope owned by that user's
-    // persistent systemd --user manager, not in the calling login
-    // session's own scope. Plain `setsid` only detaches from the
-    // controlling terminal (protects against SIGHUP); it does NOT
-    // remove the process from its systemd-assigned session scope, and
-    // logind's default policy kills everything in that scope when the
-    // owning login session's PAM stack closes -- which is what was
-    // actually killing the server, independent of setsid. This
-    // requires `loginctl enable-linger <user>` for the user manager to
-    // stay alive independent of any active login session.
-    let child = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
-        if let (Some(home), Some(uid)) = (get_user_home(&sudo_user), get_user_uid(&sudo_user)) {
-            let _ = &home; // home kept for parity with the original branch shape
+    // Launch as a genuine installed systemd --user service unit, not a
+    // transient `systemd-run --scope`. Empirically, transient scopes
+    // (even with --collect, even with explicit XDG_RUNTIME_DIR/
+    // DBUS_SESSION_BUS_ADDRESS) still got reaped unpredictably in
+    // testing -- only a real installed unit (ExecStart=, daemon-reload,
+    // systemctl start) survived every reproduction. A real unit is
+    // managed entirely by the persistent user service manager
+    // (user@<uid>.service, kept alive by `loginctl enable-linger
+    // <user>`), with no dependency on the process tree that requested
+    // it or on any login session's lifecycle.
+    let started = if let Ok(sudo_user) = std::env::var("SUDO_USER") {
+        if let Some(uid) = get_user_uid(&sudo_user) {
             let runtime_dir = format!("/run/user/{}", uid);
             let bus_addr = format!("unix:path={}/bus", runtime_dir);
-            let mut cmd = std::process::Command::new("sudo");
-            cmd.arg("-u")
-                .arg(&sudo_user)
-                .arg("env")
-                .arg(format!("XDG_RUNTIME_DIR={}", runtime_dir))
-                .arg(format!("DBUS_SESSION_BUS_ADDRESS={}", bus_addr))
-                .arg("systemd-run")
-                .arg("--user")
-                .arg("--scope")
-                .arg("--collect")
-                .arg("--unit=corten-ninep-server")
-                .arg("--")
-                .arg(&exe)
-                .arg("ninep-server")
-                .arg("--db-path")
-                .arg(db::get_db_path().to_string_lossy().as_ref())
-                .arg("--log")
-                .arg(&ninep_log_str);
-            cmd.spawn()
+            let unit_name = "corten-ninep-server.service";
+            let unit_contents = format!(
+                "[Unit]\nDescription=Corten 9P server\n\n[Service]\nType=simple\nExecStart={} ninep-server --db-path {} --log {}\nRestart=no\n",
+                exe.to_string_lossy(),
+                db::get_db_path().to_string_lossy(),
+                ninep_log_str,
+            );
+
+            // Write the unit file as the target user (piped via stdin
+            // to a shell running post-privilege-drop) so it lands with
+            // correct ownership in their own systemd --user config dir
+            // without needing a separate chown step.
+            let write_ok = (|| -> std::io::Result<()> {
+                let mut child = std::process::Command::new("sudo")
+                    .arg("-u")
+                    .arg(&sudo_user)
+                    .arg("sh")
+                    .arg("-c")
+                    .arg(format!(
+                        "mkdir -p ~/.config/systemd/user && cat > ~/.config/systemd/user/{}",
+                        unit_name
+                    ))
+                    .stdin(std::process::Stdio::piped())
+                    .spawn()?;
+                if let Some(stdin) = child.stdin.as_mut() {
+                    use std::io::Write;
+                    stdin.write_all(unit_contents.as_bytes())?;
+                }
+                child.wait()?;
+                Ok(())
+            })()
+            .is_ok();
+
+            if write_ok {
+                let systemctl_user = |args: &[&str]| -> bool {
+                    std::process::Command::new("sudo")
+                        .arg("-u")
+                        .arg(&sudo_user)
+                        .arg("env")
+                        .arg(format!("XDG_RUNTIME_DIR={}", runtime_dir))
+                        .arg(format!("DBUS_SESSION_BUS_ADDRESS={}", bus_addr))
+                        .arg("systemctl")
+                        .arg("--user")
+                        .args(args)
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false)
+                };
+
+                systemctl_user(&["daemon-reload"]);
+                // `restart` is idempotent for our purposes: starts it
+                // fresh if not running, restarts cleanly if a stale
+                // instance is somehow still around.
+                systemctl_user(&["restart", unit_name])
+            } else {
+                false
+            }
         } else {
-            let mut cmd = std::process::Command::new("setsid");
-            cmd.arg(&exe)
-                .arg("ninep-server")
-                .arg("--db-path")
-                .arg(db::get_db_path().to_string_lossy().as_ref())
-                .arg("--log")
-                .arg(&ninep_log_str);
-            cmd.spawn()
+            false
         }
     } else {
-        let mut cmd = std::process::Command::new("setsid");
-        cmd.arg(&exe)
-            .arg("ninep-server")
-            .arg("--db-path")
-            .arg(db::get_db_path().to_string_lossy().as_ref())
-            .arg("--log")
-            .arg(&ninep_log_str);
-        cmd.spawn()
+        false
     };
+
+    if started {
+        if let Ok(sudo_user) = std::env::var("SUDO_USER") {
+            if let Some(uid) = get_user_uid(&sudo_user) {
+                let runtime_dir = format!("/run/user/{}", uid);
+                let bus_addr = format!("unix:path={}/bus", runtime_dir);
+                let pid_output = std::process::Command::new("sudo")
+                    .arg("-u")
+                    .arg(&sudo_user)
+                    .arg("env")
+                    .arg(format!("XDG_RUNTIME_DIR={}", runtime_dir))
+                    .arg(format!("DBUS_SESSION_BUS_ADDRESS={}", bus_addr))
+                    .arg("systemctl")
+                    .arg("--user")
+                    .arg("show")
+                    .arg("-p")
+                    .arg("MainPID")
+                    .arg("--value")
+                    .arg("corten-ninep-server.service")
+                    .output();
+
+                let pid = pid_output
+                    .ok()
+                    .and_then(|o| String::from_utf8(o.stdout).ok())
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+
+                if pid != 0 {
+                    if let Err(e) = write_pid_file_with_pid(pid) {
+                        eprintln!("Warning: could not write PID file: {}", e);
+                    }
+                    println!("9P server started with PID {}.", pid);
+                    return;
+                }
+            }
+        }
+    }
+
+    // Fall back to the old ad-hoc setsid spawn if we're not running
+    // under sudo with a resolvable target user (e.g. no SUDO_USER, or
+    // uid lookup failed) -- this path is not the persistent-service
+    // path and can still be reaped by session teardown, but it's
+    // better than nothing for that edge case.
+    let mut cmd = std::process::Command::new("setsid");
+    cmd.arg(&exe)
+        .arg("ninep-server")
+        .arg("--db-path")
+        .arg(db::get_db_path().to_string_lossy().as_ref())
+        .arg("--log")
+        .arg(&ninep_log_str);
+    let child = cmd.spawn();
 
     match child {
         Ok(c) => {
