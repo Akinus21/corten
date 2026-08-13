@@ -356,11 +356,19 @@ impl Filesystem for NinepServer {
             // tag lookup with ENOENT -- this is why individual files
             // never worked.
             if let Some(real_path) = find_file_for_path(&path) {
-                let meta = std::fs::metadata(&real_path).ok();
-                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let meta = match std::fs::metadata(&real_path) {
+                    Ok(m) => m,
+                    // Tagged in the DB, but the real file is gone --
+                    // return ENOENT rather than fabricating zeroed
+                    // stats, which was misleading callers into
+                    // thinking a broken reference was a real empty
+                    // file.
+                    Err(_) => return Err(Error::No(ENOENT)),
+                };
+                let size = meta.len();
                 let mtime_secs = meta
-                    .as_ref()
-                    .and_then(|m| m.modified().ok())
+                    .modified()
+                    .ok()
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
