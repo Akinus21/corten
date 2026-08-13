@@ -73,6 +73,8 @@ jobs:
   orchestrate:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ${{ vars.RUNNER_LABEL || 'rust-ci' }}
+    outputs:
+      NEW_VERSION: ${{ steps.version.outputs.NEW_VERSION }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -238,38 +240,6 @@ jobs:
           kill $SERVER_PID 2>/dev/null || true
           echo "Integration test passed"
 
-      - name: Build Package
-        if: env.CONTAINER_BUILD_ENABLED == 'true'
-        env:
-          DOCKER_HOST: tcp://localhost:2375
-        run: |
-          echo "Build Package step starting"
-          echo "${{ secrets.FORGEJOBOT_TOKEN }}" | docker login forge.akinus21.com -u akinus --password-stdin
-
-          VER="${{ steps.version.outputs.NEW_VERSION }}"
-          REGISTRY="forge.akinus21.com/akinus"
-
-          # corten-ninep and corten-patina are the same image --
-          # differentiated only by the `command:` docker-compose passes
-          # at runtime (ninep-server vs patina serve). Build once, tag
-          # for both service names plus this version.
-          docker build -t "$REGISTRY/corten:$VER" .
-
-          for name in corten-ninep corten-patina; do
-            docker tag "$REGISTRY/corten:$VER" "$REGISTRY/$name:$VER"
-            docker tag "$REGISTRY/corten:$VER" "$REGISTRY/$name:latest"
-            docker push "$REGISTRY/$name:$VER"
-            docker push "$REGISTRY/$name:latest"
-          done
-
-          echo "Package build complete: $REGISTRY/{corten-ninep,corten-patina}:$VER"
-
-      - name: Report package build failure
-        if: failure() && env.CONTAINER_BUILD_ENABLED == 'true'
-        run: |
-          echo "Build Package failed"
-          .forgejo/scripts/report-to-opencode.sh "PACKAGE_BUILD_FAILURE" "${{ github.sha }}"
-
       - name: Generate release notes
         run: |
           echo "Generate notes step starting"
@@ -400,6 +370,49 @@ jobs:
         run: |
           echo "=== Release failed at step: $GITHUB_STEP_NAME ==="
           .forgejo/scripts/report-to-opencode.sh "ORCH_FAILURE" "${{ github.sha }}"
+
+  build-package:
+    needs: orchestrate
+    if: env.CONTAINER_BUILD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    env:
+      DOCKER_HOST: tcp://localhost:2375
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Login to Forgejo registry
+        run: echo "${{ secrets.FORGEJOBOT_TOKEN }}" | docker login forge.akinus21.com -u akinus --password-stdin
+
+      - name: Build and push
+        run: |
+          echo "Build Package step starting"
+          VER="${{ needs.orchestrate.outputs.NEW_VERSION }}"
+          REGISTRY="forge.akinus21.com/akinus"
+
+          # corten-ninep and corten-patina are the same image --
+          # differentiated only by the `command:` docker-compose passes
+          # at runtime (ninep-server vs patina serve). Build once, tag
+          # for both service names plus this version.
+          docker build -t "$REGISTRY/corten:$VER" .
+
+          for name in corten-ninep corten-patina; do
+            docker tag "$REGISTRY/corten:$VER" "$REGISTRY/$name:$VER"
+            docker tag "$REGISTRY/corten:$VER" "$REGISTRY/$name:latest"
+            docker push "$REGISTRY/$name:$VER"
+            docker push "$REGISTRY/$name:latest"
+          done
+
+          echo "Package build complete: $REGISTRY/{corten-ninep,corten-patina}:$VER"
+
+      - name: Report package build failure
+        if: failure()
+        run: |
+          echo "Build Package failed"
+          .forgejo/scripts/report-to-opencode.sh "PACKAGE_BUILD_FAILURE" "${{ github.sha }}"
 
   handle-issue:
     if: github.event_name == 'issues'
