@@ -280,9 +280,11 @@ impl Filesystem for NinepServer {
                 if path == PathBuf::from("/") {
                     ROOT_QID.path
                 } else {
-                    let last = path.file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
+                    let last = path
+                        .strip_prefix("/")
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .to_string();
 
                     let mut result = 0u64;
                     if let Ok(conn) = db::init_db() {
@@ -387,9 +389,11 @@ impl Filesystem for NinepServer {
             let qid = if path == PathBuf::from("/") {
                 ROOT_QID
             } else {
-                let last = path.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                let last = path
+                    .strip_prefix("/")
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .to_string();
                 let mut found: Option<u64> = None;
                 if let Ok(conn) = db::init_db() {
                     if let Ok(tags) = db::get_all_tags(&conn) {
@@ -514,9 +518,10 @@ impl Filesystem for NinepServer {
             // populate, and it marked the mount as broken. If the tag
             // doesn't exist, return an empty listing.
             let last = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
+                .strip_prefix("/")
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .to_string();
 
             // Verify the tag actually exists in the database before
             // listing its file tags.
