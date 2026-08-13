@@ -204,15 +204,11 @@ pub fn get_tag_by_name(conn: &Connection, name: &str) -> Result<Option<(i64, Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::schema::{CREATE_TAGS_TABLE, CREATE_FILE_TAGS_TABLE, CREATE_CONFIG_TABLE, CREATE_SYNC_LOG_TABLE};
 
     // Helper to create an in-memory DB with schema
     fn create_test_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute(CREATE_TAGS_TABLE, []).unwrap();
-        conn.execute(CREATE_FILE_TAGS_TABLE, []).unwrap();
-        conn.execute(CREATE_CONFIG_TABLE, []).unwrap();
-        conn.execute(CREATE_SYNC_LOG_TABLE, []).unwrap();
+        crate::db::schema::init_schema(&conn).unwrap();
         conn
     }
 
