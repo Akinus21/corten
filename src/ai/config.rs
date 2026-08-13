@@ -248,12 +248,14 @@ pub fn save_patina_config(patina: &PatinaConfig) -> std::io::Result<()> {
                 ollama: OllamaConfig::default(),
                 mount: MountConfig::default(),
                 patina: PatinaConfig::default(),
+                beams: BeamsConfig::default(),
             })
     } else {
         Config {
             ollama: OllamaConfig::default(),
             mount: MountConfig::default(),
             patina: PatinaConfig::default(),
+            beams: BeamsConfig::default(),
         }
     };
     config.patina = patina.clone();
