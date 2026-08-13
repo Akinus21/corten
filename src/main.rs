@@ -291,12 +291,18 @@ fn main() {
                     Ok(out) => {
                         if out.status.success() {
                             println!("Unmounted corten from {}", mountpoint);
-                            commands::stop_ninep_server();
                         } else {
                             let stderr = String::from_utf8_lossy(&out.stderr);
-                            eprintln!("Unmount failed: {}", stderr);
-                            std::process::exit(1);
+                            // "not mounted" isn't a real failure for our
+                            // purposes -- we still want to stop the
+                            // server below so nothing is left running.
+                            if stderr.contains("not mounted") {
+                                println!("{} was not mounted.", mountpoint);
+                            } else {
+                                eprintln!("Unmount failed: {}", stderr);
+                            }
                         }
+                        commands::stop_ninep_server();
                     }
                     Err(e) => {
                         eprintln!("Failed to run umount command: {}", e);
