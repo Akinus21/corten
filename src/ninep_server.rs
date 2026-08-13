@@ -496,14 +496,19 @@ impl Filesystem for NinepServer {
         Box::pin(async move {
             if let Some(real_path) = find_file_for_path(&path) {
                 if std::path::Path::new(&real_path).starts_with(managed_storage_root()) {
-                    if let Some(parent) = path.parent() {
-                        let parent_tag_name = parent
-                            .strip_prefix("/")
-                            .unwrap_or(parent)
-                            .to_string_lossy()
-                            .to_string();
-                        if let Some(tag_id) = find_tag_id(&parent_tag_name) {
-                            finalize_staged_file(&real_path, tag_id, &hash_index);
+                    let has_content = std::fs::metadata(&real_path)
+                        .map(|m| m.len() > 0)
+                        .unwrap_or(false);
+                    if has_content {
+                        if let Some(parent) = path.parent() {
+                            let parent_tag_name = parent
+                                .strip_prefix("/")
+                                .unwrap_or(parent)
+                                .to_string_lossy()
+                                .to_string();
+                            if let Some(tag_id) = find_tag_id(&parent_tag_name) {
+                                finalize_staged_file(&real_path, tag_id, &hash_index);
+                            }
                         }
                     }
                 }
