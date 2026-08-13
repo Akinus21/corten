@@ -1020,6 +1020,100 @@ impl Filesystem for NinepServer {
         })
     }
 
+    /// Rename/move a file (9P2000.L). This is what editors like nano
+    /// rely on for atomic saves: write to a temp file, then rename it
+    /// over the target. Without this implemented, that rename fails
+    /// and nano falls back to writing a `<name>.save` file instead of
+    /// actually saving -- which is exactly the bug this fixes.
+    ///
+    /// Since a file's displayed name is derived from its real on-disk
+    /// basename (there's no separate "display name" in the schema),
+    /// renaming means physically renaming the real file too, not just
+    /// updating a DB label.
+    fn rrenameat<'life0, 'life1, 'life2, 'life3, 'life4, 'async_trait>(
+        &'life0 self,
+        olddirfid: &'life1 FId<Self::FId>,
+        oldname: &'life2 str,
+        newdirfid: &'life3 FId<Self::FId>,
+        newname: &'life4 str,
+    ) -> Pin<Box<dyn Future<Output = Result<FCall>> + Send + 'async_trait>>
+    where
+        Self: Sync + 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        'life4: 'async_trait,
+    {
+        let old_parent = olddirfid.aux.lock().unwrap().clone();
+        let new_parent = newdirfid.aux.lock().unwrap().clone();
+        let oldname = oldname.to_string();
+        let newname = newname.to_string();
+        Box::pin(async move {
+            let old_tag_name = old_parent
+                .strip_prefix("/")
+                .unwrap_or(&old_parent)
+                .to_string_lossy()
+                .to_string();
+            let new_tag_name = new_parent
+                .strip_prefix("/")
+                .unwrap_or(&new_parent)
+                .to_string_lossy()
+                .to_string();
+
+            let real_old_path = match find_file_in_tag(&old_tag_name, &oldname) {
+                Some(p) => p,
+                None => return Err(Error::No(ENOENT)),
+            };
+            let new_tag_id = match find_tag_id(&new_tag_name) {
+                Some(id) => id,
+                None => return Err(Error::No(ENOENT)),
+            };
+
+            // Physically rename to the new basename, keeping it in
+            // whatever real directory it currently lives in (managed
+            // storage if still staged, ~/Documents if already
+            // finalized -- renaming doesn't change that).
+            let old_real = std::path::Path::new(&real_old_path);
+            let real_dir = old_real.parent().unwrap_or(std::path::Path::new("."));
+            let new_real_path = real_dir.join(&newname);
+            if std::fs::rename(old_real, &new_real_path).is_err() {
+                return Err(Error::No(EPERM));
+            }
+            let new_real_path_str = new_real_path.to_string_lossy().to_string();
+
+            let conn = match db::init_db() {
+                Ok(c) => c,
+                Err(_) => return Err(Error::No(EPERM)),
+            };
+
+            // If something else is already tagged under the
+            // destination name in the destination tag, this rename
+            // overwrites it -- drop that old association so there
+            // isn't a name collision (the physical bytes it pointed
+            // at, if untagged everywhere, are simply left alone
+            // rather than deleted).
+            if let Some(existing) = find_file_in_tag(&new_tag_name, &newname) {
+                if existing != real_old_path {
+                    let _ = conn.execute(
+                        "DELETE FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
+                        rusqlite::params![existing, new_tag_id],
+                    );
+                }
+            }
+
+            if let Some(old_tag_id) = find_tag_id(&old_tag_name) {
+                let _ = conn.execute(
+                    "DELETE FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
+                    rusqlite::params![real_old_path, old_tag_id],
+                );
+            }
+            let _ = db::tag_file(&conn, &new_real_path_str, new_tag_id);
+
+            Ok(FCall::RRenameAt)
+        })
+    }
+
     /// Remove a file or directory (9P2000.L). Used for both `rm`
     /// (untags a file -- the underlying file is never touched) and
     /// `rmdir` (deletes a tag, but only if it has no files and no
