@@ -17,6 +17,7 @@ env:
   BREW_TAP_ENABLED:  ${{ vars.BREW_TAP_ENABLED || 'false' }}
   BREW_TAP_REPO:     ${{ vars.BREW_TAP_REPO || '' }}
   TAP_TOKEN:         ${{ secrets.TAP_TOKEN || '' }}
+  CONTAINER_BUILD_ENABLED: ${{ vars.CONTAINER_BUILD_ENABLED || 'false' }}
   OPENCODE_BASE_URL: ${{ vars.OPENCODE_BASE_URL || vars.OPENCODE_URL || 'http://10.200.200.3:4000' }}
   OPENCODE_USER:      ${{ vars.OPENCODE_USER || 'opencode' }}
   OPENCODE_SERVER_PASSWORD: ${{ secrets.OPENCODE_SERVER_PASSWORD }}
@@ -236,6 +237,38 @@ jobs:
           sudo umount /mnt/corten 2>/dev/null || true
           kill $SERVER_PID 2>/dev/null || true
           echo "Integration test passed"
+
+      - name: Build Package
+        if: env.CONTAINER_BUILD_ENABLED == 'true'
+        env:
+          DOCKER_HOST: tcp://localhost:2375
+        run: |
+          echo "Build Package step starting"
+          echo "${{ secrets.FORGEJOBOT_TOKEN }}" | docker login forge.akinus21.com -u akinus --password-stdin
+
+          VER="${{ steps.version.outputs.NEW_VERSION }}"
+          REGISTRY="forge.akinus21.com/akinus"
+
+          # corten-ninep and corten-patina are the same image --
+          # differentiated only by the `command:` docker-compose passes
+          # at runtime (ninep-server vs patina serve). Build once, tag
+          # for both service names plus this version.
+          docker build -t "$REGISTRY/corten:$VER" .
+
+          for name in corten-ninep corten-patina; do
+            docker tag "$REGISTRY/corten:$VER" "$REGISTRY/$name:$VER"
+            docker tag "$REGISTRY/corten:$VER" "$REGISTRY/$name:latest"
+            docker push "$REGISTRY/$name:$VER"
+            docker push "$REGISTRY/$name:latest"
+          done
+
+          echo "Package build complete: $REGISTRY/{corten-ninep,corten-patina}:$VER"
+
+      - name: Report package build failure
+        if: failure() && env.CONTAINER_BUILD_ENABLED == 'true'
+        run: |
+          echo "Build Package failed"
+          .forgejo/scripts/report-to-opencode.sh "PACKAGE_BUILD_FAILURE" "${{ github.sha }}"
 
       - name: Generate release notes
         run: |
