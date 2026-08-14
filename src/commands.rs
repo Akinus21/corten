@@ -809,7 +809,7 @@ pub fn start_beams_timer() {
         exe,
     );
     let timer_contents = format!(
-        "[Unit]\nDescription=Run Corten Beams sync every {interval} minutes\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec={interval}min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
+        "[Unit]\nDescription=Run Corten Beams sync every {interval} minutes\n\n[Timer]\nOnActiveSec=30sec\nOnBootSec=1min\nOnUnitActiveSec={interval}min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
         interval = interval,
     );
 
