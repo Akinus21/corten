@@ -3,7 +3,7 @@
 use crate::db;
 use rs9p::fcall::{FCall, QId, QIdType, Stat, Data, DirEntry, DirEntryData, GetAttrMask, SetAttrMask, SetAttr};
 use rs9p::srv::{Filesystem, FId};
-use rs9p::{Result, errno::{ENOENT, ENOTEMPTY, EPERM}, Error};
+use rs9p::{Result, errno::{ENOENT, ENOTEMPTY, EPERM, EEXIST}, Error};
 use std::collections::HashMap;
 use std::future::Future;
 use std::hash::Hasher;
@@ -78,6 +78,55 @@ fn find_tag_id(full_tag_name: &str) -> Option<i64> {
     let conn = db::init_db().ok()?;
     let tags = db::get_all_tags(&conn).ok()?;
     tags.into_iter().find(|(_, name, _)| name == full_tag_name).map(|(id, _, _)| id)
+}
+
+/// Move a tag and its entire nested subtree to a new path in one
+/// atomic operation -- e.g. moving "school" (with "school/Classes",
+/// "school/References", etc.) under "documents" so they become
+/// "documents/school", "documents/school/Classes", and so on. Tags
+/// are identified purely by their path-like name string (there's no
+/// separate parent-pointer structure), so a "move" is really a
+/// rename of every affected tag's name, all sharing the same prefix
+/// swap. Returns an error string on collision (something already
+/// exists at the destination) or if nothing needs moving.
+pub(crate) fn move_tag_subtree(old_path: &str, new_path: &str) -> std::result::Result<(), String> {
+    let conn = db::init_db().map_err(|e| e.to_string())?;
+    let all_tags = db::get_all_tags(&conn).map_err(|e| e.to_string())?;
+
+    let old_prefix = format!("{}/", old_path);
+    let affected: Vec<(i64, String, String)> = all_tags
+        .iter()
+        .filter(|(_, name, _)| name == old_path || name.starts_with(&old_prefix))
+        .cloned()
+        .collect();
+    if affected.is_empty() {
+        return Err("nothing to move".to_string());
+    }
+
+    // Refuse if anything already exists at the destination -- don't
+    // silently merge or overwrite an existing tag tree.
+    let new_prefix = format!("{}/", new_path);
+    let collides = all_tags
+        .iter()
+        .any(|(_, name, _)| name == new_path || name.starts_with(&new_prefix));
+    if collides {
+        return Err(format!("destination tag path '{}' already exists", new_path));
+    }
+
+    for (id, name, description) in &affected {
+        let new_name = if name == old_path {
+            new_path.to_string()
+        } else {
+            format!("{}{}", new_path, &name[old_path.len()..])
+        };
+        // The logging version -- this is a genuine new local action
+        // (a real move the user just performed), not a replay, so it
+        // should be logged and propagate through Beams like any
+        // other rename.
+        db::tags::update_tag(&conn, *id, &new_name, description).map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
 }
 
 /// Directory that holds the actual bytes for files created through
@@ -1101,7 +1150,31 @@ impl Filesystem for NinepServer {
 
             let real_old_path = match find_file_in_tag(&old_tag_name, &oldname) {
                 Some(p) => p,
-                None => return Err(Error::No(ENOENT)),
+                None => {
+                    // Not a file -- check if this is actually a tag
+                    // (directory) being moved instead, e.g. dragging
+                    // "school" into "documents" in Nautilus so it
+                    // becomes "documents/school" (along with every
+                    // nested tag underneath it).
+                    let full_old_tag_path = if old_tag_name.is_empty() {
+                        oldname.clone()
+                    } else {
+                        format!("{}/{}", old_tag_name, oldname)
+                    };
+                    let full_new_tag_path = if new_tag_name.is_empty() {
+                        newname.clone()
+                    } else {
+                        format!("{}/{}", new_tag_name, newname)
+                    };
+                    if find_tag_id(&full_old_tag_path).is_some() {
+                        return match move_tag_subtree(&full_old_tag_path, &full_new_tag_path) {
+                            Ok(()) => Ok(FCall::RRenameAt),
+                            Err(msg) if msg.contains("already exists") => Err(Error::No(EEXIST)),
+                            Err(_) => Err(Error::No(EPERM)),
+                        };
+                    }
+                    return Err(Error::No(ENOENT));
+                }
             };
             let new_tag_id = match find_tag_id(&new_tag_name) {
                 Some(id) => id,
