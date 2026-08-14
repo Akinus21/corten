@@ -260,6 +260,51 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
                 _ => ApplyResult::Skipped,
             }
         }
+        "rename_file" => {
+            let (Some(content_hash), Some(new_name)) = (
+                event.payload.get("content_hash").and_then(|v| v.as_str()),
+                event.payload.get("new_name").and_then(|v| v.as_str()),
+            ) else {
+                return ApplyResult::Skipped;
+            };
+
+            let local_path = crate::db::files::find_file_by_content_hash(conn, content_hash)
+                .ok()
+                .flatten();
+
+            // If we don't have this file locally yet, there's nothing
+            // to rename -- skip rather than treating it as needing
+            // content, since a rename event carries no bytes to fetch.
+            // In normal operation the file's original tag_file event
+            // will have already been processed earlier in the same
+            // batch (events replay in chronological order), so this
+            // should only skip in genuinely out-of-order edge cases.
+            let Some(old_path) = local_path else {
+                return ApplyResult::Skipped;
+            };
+
+            let old = std::path::Path::new(&old_path);
+            let Some(dir) = old.parent() else {
+                return ApplyResult::Skipped;
+            };
+            let new_path = dir.join(new_name);
+
+            if std::fs::rename(old, &new_path).is_err() {
+                return ApplyResult::Skipped;
+            }
+            let new_path_str = new_path.to_string_lossy().to_string();
+
+            // One physical file can carry multiple tags (multiple
+            // file_tags rows sharing this file_path) -- all of them
+            // need to follow the rename together.
+            match conn.execute(
+                "UPDATE file_tags SET file_path = ?1 WHERE file_path = ?2",
+                rusqlite::params![new_path_str, old_path],
+            ) {
+                Ok(_) => ApplyResult::Applied,
+                Err(_) => ApplyResult::Skipped,
+            }
+        }
         _ => ApplyResult::Skipped,
     }
 }

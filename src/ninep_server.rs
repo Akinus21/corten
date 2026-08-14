@@ -1141,12 +1141,48 @@ impl Filesystem for NinepServer {
             }
 
             if let Some(old_tag_id) = find_tag_id(&old_tag_name) {
-                let _ = conn.execute(
+                conn.execute(
                     "DELETE FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
                     rusqlite::params![real_old_path, old_tag_id],
-                );
+                ).ok();
+                // Genuine cross-tag move: log the untag side too, so
+                // both halves of the move propagate (the tag_file
+                // call below already logs the add side).
+                if old_tag_name != new_tag_name {
+                    if let Some(hash) = crate::db::hash::hash_file_content(&new_real_path) {
+                        let _ = crate::db::sync::log_event(
+                            &conn,
+                            "untag_file",
+                            &serde_json::json!({
+                                "content_hash": hash,
+                                "tag_name": old_tag_name,
+                                "file_name": oldname,
+                                "size": std::fs::metadata(&new_real_path).map(|m| m.len()).unwrap_or(0),
+                            }),
+                        );
+                    }
+                }
             }
             let _ = db::tag_file(&conn, &new_real_path_str, new_tag_id);
+
+            // Log the rename/move for sync. Same tag, different name
+            // (the common case -- e.g. nano's atomic save: write a
+            // temp file, rename it over the target) gets a dedicated
+            // rename_file event, since that's a single atomic change
+            // with no in-between state. A genuine cross-tag move (or
+            // move+rename together) is logged as untag+tag instead,
+            // reusing the already-proven move semantics rather than
+            // inventing new ones for a case tag_file's dedup/relocate
+            // logic already handles correctly.
+            if old_tag_name == new_tag_name && oldname != newname {
+                if let Some(hash) = crate::db::hash::hash_file_content(&new_real_path) {
+                    let _ = crate::db::sync::log_event(
+                        &conn,
+                        "rename_file",
+                        &serde_json::json!({ "content_hash": hash, "new_name": newname }),
+                    );
+                }
+            }
 
             Ok(FCall::RRenameAt)
         })

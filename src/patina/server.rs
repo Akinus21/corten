@@ -380,6 +380,14 @@ async fn rename_file(Json(input): Json<RenameIn>) -> Response {
         return db_err(e);
     }
 
+    if let Some(hash) = crate::db::hash::hash_file_content(&new_path) {
+        let _ = crate::db::sync::log_event(
+            &conn,
+            "rename_file",
+            &json!({ "content_hash": hash, "new_name": input.new_name }),
+        );
+    }
+
     Json(json!({ "ok": true, "file_path": new_path_str })).into_response()
 }
 
