@@ -44,6 +44,13 @@ pub fn get_db_path() -> PathBuf {
 pub fn init_db() -> Result<Connection> {
     let db_path = get_db_path();
     let conn = Connection::open(&db_path)?;
+    // Multiple corten processes can legitimately touch the same DB at
+    // once now (the 9P server, a manual `corten beams sync`, and the
+    // periodic Beams sync timer can all overlap) -- without these,
+    // SQLite fails immediately with "database is locked" on any
+    // concurrent write rather than waiting for the other one to finish.
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
     schema::init_schema(&conn)?;
     Ok(conn)
 }
