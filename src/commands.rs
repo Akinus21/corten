@@ -850,9 +850,13 @@ pub async fn cmd_beams_sync() {
         std::process::exit(1);
     }
     match crate::beams::client::sync(&config.peer_url).await {
-        Ok(msg) => println!("{}", msg),
+        Ok(msg) => {
+            println!("{}", msg);
+            crate::logging::info(&format!("beams sync: {}", msg));
+        }
         Err(e) => {
             eprintln!("Sync failed: {}", e);
+            crate::logging::error(&format!("beams sync failed: {}", e));
             std::process::exit(1);
         }
     }
