@@ -44,7 +44,33 @@ fn search_dirs() -> Vec<PathBuf> {
     }
 }
 
+/// The hash of zero bytes -- computed once so hash-matching can
+/// refuse to treat it as meaningful. A stored content_hash equal to
+/// this means the file was empty (or unreadable in a way that
+/// produced no bytes) at the moment it was hashed, which happens for
+/// incomplete downloads or failed writes left as 0-byte stubs. Since
+/// every empty file on the system shares this same hash, matching
+/// against it would "find" arbitrary unrelated files rather than the
+/// real one.
+fn empty_content_hash() -> Option<String> {
+    static EMPTY_HASH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    EMPTY_HASH
+        .get_or_init(|| {
+            let tmp = std::env::temp_dir().join(format!("corten-fsck-empty-{}", std::process::id()));
+            std::fs::write(&tmp, b"").ok()?;
+            let hash = crate::db::hash::hash_file_content(&tmp);
+            let _ = std::fs::remove_file(&tmp);
+            hash
+        })
+        .clone()
+}
+
 fn find_by_hash(target_hash: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    // A hash of empty content matches every empty file on the
+    // system and identifies nothing -- don't even search.
+    if empty_content_hash().as_deref() == Some(target_hash) {
+        return Vec::new();
+    }
     let mut matches = Vec::new();
     for dir in dirs {
         walk_and_check(dir, &mut |path| {

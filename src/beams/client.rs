@@ -52,6 +52,20 @@ pub async fn sync(peer_url: &str) -> Result<String, String> {
     let conn = db::init_db().map_err(|e| format!("DB error: {}", e))?;
     let device_id = db::get_or_create_device_id(&conn).map_err(|e| format!("DB error: {}", e))?;
 
+    // Clean up orphaned tag references before syncing -- repairs what
+    // can be found (by content hash or unambiguous filename match),
+    // removes what can't. Best-effort: an fsck failure shouldn't
+    // block the actual sync from proceeding.
+    if let Ok(report) = crate::db::fsck::run(&conn) {
+        if !report.repaired.is_empty() || !report.removed.is_empty() {
+            crate::logging::info(&format!(
+                "fsck before sync: {} repaired, {} removed",
+                report.repaired.len(),
+                report.removed.len()
+            ));
+        }
+    }
+
     let beams_config = crate::ai::config::load_beams_config();
     if beams_config.authelia_issuer.is_empty() || beams_config.client_id.is_empty() {
         return Err(
