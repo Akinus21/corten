@@ -120,20 +120,33 @@ async fn push(
     if !result.needs.is_empty() {
         for need in &result.needs {
             if let Ok(Some(local_path)) = db::files::find_file_by_content_hash(conn, &need.content_hash) {
-                let data = std::fs::read(&local_path).map_err(|e| format!("Read failed: {}", e))?;
+                let data = match std::fs::read(&local_path) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        // File was tagged before but is missing/moved
+                        // now -- skip just this one rather than
+                        // failing the whole sync over a single stale
+                        // reference. Other events in the same batch
+                        // should still get their chance.
+                        eprintln!("Skipping upload for {} (unreadable: {})", local_path, e);
+                        continue;
+                    }
+                };
                 let file_name = std::path::Path::new(&local_path)
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                client
+                let upload_result = client
                     .post(format!("{}/beams/blob/{}", peer_url, need.content_hash))
                     .bearer_auth(token)
                     .query(&[("file_name", file_name)])
                     .body(data)
                     .send()
-                    .await
-                    .map_err(|e| format!("Blob upload failed: {}", e))?;
-                uploaded += 1;
+                    .await;
+                match upload_result {
+                    Ok(_) => uploaded += 1,
+                    Err(e) => eprintln!("Blob upload failed for {}: {}", local_path, e),
+                }
             }
         }
         // Re-push the same batch now that the peer has the content
