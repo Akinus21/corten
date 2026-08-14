@@ -433,6 +433,18 @@ fn main() {
                 }
             }
         }
+        "automount" => {
+            match args.get(2).map(|s| s.as_str()) {
+                Some("enable") => commands::enable_automount(),
+                Some("disable") => commands::disable_automount(),
+                _ => {
+                    eprintln!("Usage: corten automount <enable|disable>");
+                    eprintln!("  enable  - run corten mount automatically at boot/login (needs a sudoers NOPASSWD rule -- instructions printed)");
+                    eprintln!("  disable - stop automounting at boot/login");
+                    std::process::exit(1);
+                }
+            }
+        }
         "patina" => {
             match args.get(2).map(|s| s.as_str()) {
                 Some("start") => commands::start_patina(),

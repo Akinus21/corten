@@ -313,10 +313,11 @@ pub fn start_ninep_server_bg() {
                 };
 
                 systemctl_user(&["daemon-reload"]);
-                // `restart` is idempotent for our purposes: starts it
-                // fresh if not running, restarts cleanly if a stale
-                // instance is somehow still around.
-                systemctl_user(&["restart", unit_name])
+                // `enable --now` both starts it immediately (restarting
+                // cleanly if a stale instance is somehow still around)
+                // and, unlike plain `restart`, sets it to come back
+                // automatically on future boots.
+                systemctl_user(&["enable", "--now", unit_name])
             } else {
                 false
             }
@@ -648,6 +649,103 @@ pub fn cmd_files(query: &str) {
             std::process::exit(1);
         }
     }
+}
+
+const AUTOMOUNT_SERVICE_NAME: &str = "corten-automount.service";
+
+/// Install and enable a systemd --user unit that runs `corten mount`
+/// automatically at boot/login. Uses `which corten` to find the
+/// stable PATH-resolved binary (the Homebrew symlink Homebrew itself
+/// keeps updated) rather than current_exe(), which resolves through
+/// to the versioned Cellar path and would go stale the moment the
+/// next `corten upgrade` removes that version's directory.
+///
+/// Note: `corten mount` re-execs itself via `sudo` internally using
+/// its OWN current_exe() (the versioned path) -- for that to succeed
+/// non-interactively at boot, a matching NOPASSWD sudoers rule is
+/// needed. This function can't set that up itself (writing to
+/// /etc/sudoers.d needs root), so it prints the exact rule to add.
+pub fn enable_automount() {
+    let which_output = std::process::Command::new("which")
+        .arg("corten")
+        .output();
+    let stable_path = match which_output {
+        Ok(out) if out.status.success() => {
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+        _ => {
+            eprintln!("Could not find 'corten' on PATH via `which`. Is it installed via Homebrew and on your PATH?");
+            return;
+        }
+    };
+
+    let unit_dir = crate::ai::config::get_real_home_dir()
+        .join(".config")
+        .join("systemd")
+        .join("user");
+    if let Err(e) = std::fs::create_dir_all(&unit_dir) {
+        eprintln!("Could not create systemd user unit directory: {}", e);
+        return;
+    }
+
+    let service_contents = format!(
+        "[Unit]\nDescription=Corten automount at boot/login\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={} mount\n\n[Install]\nWantedBy=default.target\n",
+        stable_path,
+    );
+    if std::fs::write(unit_dir.join(AUTOMOUNT_SERVICE_NAME), service_contents).is_err() {
+        eprintln!("Could not write automount systemd unit");
+        return;
+    }
+
+    let systemctl = |args: &[&str]| -> bool {
+        std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+    systemctl(&["daemon-reload"]);
+    if systemctl(&["enable", AUTOMOUNT_SERVICE_NAME]) {
+        println!("Automount enabled -- corten mount will run automatically at boot/login.");
+    } else {
+        eprintln!("Failed to enable automount unit.");
+        return;
+    }
+
+    println!();
+    println!("IMPORTANT: `corten mount` needs root, and re-execs itself via sudo internally.");
+    println!("For that to work without a password prompt at boot, add this sudoers rule");
+    println!("(as root, e.g. via `sudo visudo -f /etc/sudoers.d/corten-automount`):");
+    println!();
+    println!(
+        "    {} ALL=(root) NOPASSWD: /home/linuxbrew/.linuxbrew/Cellar/corten/*/bin/corten mount",
+        whoami()
+    );
+    println!();
+    println!("(the wildcard is needed because that Cellar path's version component changes on every `corten upgrade`)");
+    println!("Verify the file with `sudo visudo -c` before trusting it.");
+}
+
+pub fn disable_automount() {
+    let stopped = std::process::Command::new("systemctl")
+        .args(["--user", "disable", AUTOMOUNT_SERVICE_NAME])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if stopped {
+        println!("Automount disabled.");
+    } else {
+        eprintln!("Automount unit was not enabled (or failed to disable).");
+    }
+}
+
+fn whoami() -> String {
+    std::process::Command::new("whoami")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|| "<your-username>".to_string())
 }
 
 pub async fn cmd_mcp(port: u16) {
