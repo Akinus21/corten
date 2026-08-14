@@ -45,6 +45,7 @@ pub(crate) fn create_tag_raw(conn: &Connection, name: &str, description: &str) -
         "INSERT OR IGNORE INTO tags (name, description) VALUES (?1, ?2)",
         [name, description],
     )?;
+    crate::db::sync::bump_fs_version(conn);
     conn.query_row(
         "SELECT id FROM tags WHERE name = ?1",
         [name],
@@ -173,6 +174,7 @@ pub(crate) fn update_tag_raw(conn: &Connection, tag_id: i64, name: &str, descrip
         "UPDATE tags SET name = ?1, description = ?2 WHERE id = ?3",
         [name, description, &tag_id.to_string()],
     )?;
+    crate::db::sync::bump_fs_version(conn);
     Ok(())
 }
 
@@ -205,6 +207,7 @@ pub(crate) fn delete_tag_raw(conn: &Connection, name: &str) -> Result<()> {
             "DELETE FROM tags WHERE id = ?1",
             [&tag_id.to_string()],
         )?;
+        crate::db::sync::bump_fs_version(conn);
     }
     Ok(())
 }

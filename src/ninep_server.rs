@@ -18,6 +18,21 @@ const ROOT_QID: QId = QId {
     path: 1,
 };
 
+/// Current filesystem version for a directory's QID -- signals to
+/// the kernel's 9P client when to invalidate cached readdir results,
+/// instead of serving stale directory listings forever (which is
+/// exactly what was happening before this: every directory QID used
+/// a hardcoded version that never changed, so the kernel never knew
+/// to refresh, regardless of which program was reading through the
+/// mount). Opens its own DB connection so it's a simple drop-in
+/// replacement for the old `version: 1` at each call site.
+fn dir_version() -> u32 {
+    db::init_db()
+        .ok()
+        .map(|conn| crate::db::sync::current_fs_version(&conn) as u32)
+        .unwrap_or(1)
+}
+
 use crate::commands::NINEP_PORT;
 
 pub type NinepFid = Arc<Mutex<PathBuf>>;
@@ -352,13 +367,14 @@ impl NinepServer {
         });
 
         if let Ok(conn) = db::init_db() {
+            let fs_ver = crate::db::sync::current_fs_version(&conn) as u32;
             if let Ok(tags) = db::get_all_tags(&conn) {
                 for (i, (id, tag_name, _)) in tags.iter().enumerate() {
                     if !tag_name.contains('/') {
                         entries.push(DirEntry {
                             qid: QId {
                                 typ: QIdType::DIR,
-                                version: 1,
+                                version: fs_ver,
                                 path: 100 + (*id as u64),
                             },
                             offset: (i + 3) as u64,
@@ -388,6 +404,7 @@ impl NinepServer {
         });
 
         if let Ok(conn) = db::init_db() {
+            let fs_ver = crate::db::sync::current_fs_version(&conn) as u32;
             if let Ok(file_tags) = db::get_all_file_tags(&conn) {
                 for (path, _, ft_tag_name, _) in file_tags {
                     if ft_tag_name == tag_name {
@@ -416,7 +433,7 @@ impl NinepServer {
                         entries.push(DirEntry {
                             qid: QId {
                                 typ: QIdType::DIR,
-                                version: 1,
+                                version: fs_ver,
                                 path: 100 + (child_id as u64),
                             },
                             offset: (entries.len() + 1) as u64,
@@ -695,7 +712,7 @@ impl Filesystem for NinepServer {
 
             let qid = QId {
                 typ: if is_dir { QIdType::DIR } else { QIdType::FILE },
-                version: 1,
+                version: if is_dir { dir_version() } else { 1 },
                 path: path_value,
             };
 
@@ -835,7 +852,7 @@ impl Filesystem for NinepServer {
                     }
                 }
                 match found {
-                    Some(id) => QId { typ: QIdType::DIR, version: 1, path: id },
+                    Some(id) => QId { typ: QIdType::DIR, version: dir_version(), path: id },
                     None => return Err(Error::No(ENOENT)),
                 }
             };
@@ -1100,7 +1117,7 @@ impl Filesystem for NinepServer {
             Ok(FCall::RMkDir {
                 qid: QId {
                     typ: QIdType::DIR,
-                    version: 1,
+                    version: dir_version(),
                     path: 100 + (tag_id as u64),
                 },
             })
@@ -1351,7 +1368,7 @@ fn resolve_one(path: &PathBuf, name: &str) -> std::result::Result<(PathBuf, QId)
             if *path == PathBuf::from("/") {
                 ROOT_QID
             } else {
-                QId { typ: QIdType::DIR, version: 1, path: 1 }
+                QId { typ: QIdType::DIR, version: dir_version(), path: 1 }
             },
         )),
         ".." => {
@@ -1362,7 +1379,7 @@ fn resolve_one(path: &PathBuf, name: &str) -> std::result::Result<(PathBuf, QId)
             let qid = if new_path == PathBuf::from("/") {
                 ROOT_QID
             } else {
-                QId { typ: QIdType::DIR, version: 1, path: 1 }
+                QId { typ: QIdType::DIR, version: dir_version(), path: 1 }
             };
             Ok((new_path, qid))
         }
@@ -1400,7 +1417,7 @@ fn resolve_one(path: &PathBuf, name: &str) -> std::result::Result<(PathBuf, QId)
                     child_path,
                     QId {
                         typ: QIdType::DIR,
-                        version: 1,
+                        version: dir_version(),
                         path: id,
                     },
                 )),

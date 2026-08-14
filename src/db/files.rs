@@ -25,6 +25,7 @@ pub(crate) fn tag_file_raw(conn: &Connection, file_path: &str, tag_id: i64) -> R
             rusqlite::params![hash, file_path, tag_id],
         )?;
     }
+    crate::db::sync::bump_fs_version(conn);
     Ok(content_hash)
 }
 
@@ -188,6 +189,7 @@ pub(crate) fn untag_file_raw(conn: &Connection, file_path: &str, tag_name: &str)
             "DELETE FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
             [file_path, &tag_id.to_string()],
         )?;
+        crate::db::sync::bump_fs_version(conn);
     }
     Ok(())
 }

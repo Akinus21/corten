@@ -76,6 +76,28 @@ fn generate_device_id() -> String {
 /// tag/file mutation functions in db::tags and db::files, so every
 /// caller (9P server, Patina, MCP tools) gets sync logging for free
 /// without needing to know about it.
+/// Bump the global filesystem version counter -- signals to the
+/// kernel's 9P client that directory contents have changed, so it
+/// knows to invalidate its cached readdir results instead of serving
+/// stale ones forever. Deliberately called from every _raw mutation
+/// function (not just the logging wrappers), so this covers BOTH
+/// locally-made changes AND changes that arrive via Beams sync
+/// replay (which uses the _raw functions specifically to avoid the
+/// feedback loop -- see apply_event). Without this on the replay
+/// path too, a file pulled in from a peer would silently not refresh
+/// the kernel's cached view of the directory it landed in.
+pub fn bump_fs_version(conn: &Connection) {
+    let current = get_cursor(conn, "fs_version");
+    let _ = set_cursor(conn, "fs_version", current + 1);
+}
+
+/// Current filesystem version -- used as the QID version for
+/// directories, so the kernel's 9P client can tell when a cached
+/// listing is stale.
+pub fn current_fs_version(conn: &Connection) -> u64 {
+    get_cursor(conn, "fs_version").max(1) as u64
+}
+
 pub fn log_event(conn: &Connection, operation: &str, payload: &Value) -> Result<()> {
     let device_id = get_or_create_device_id(conn)?;
     let timestamp = std::time::SystemTime::now()
