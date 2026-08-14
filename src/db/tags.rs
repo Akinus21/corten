@@ -33,16 +33,27 @@ pub fn tag_exists(conn: &Connection, name: &str) -> Result<bool> {
 }
 
 /// Create a new tag (does not create parent component tags)
-pub fn create_tag(conn: &Connection, name: &str, description: &str) -> Result<i64> {
+/// Create a tag without logging a sync event. Used when replaying an
+/// event that ALREADY came from a peer (see apply_event) -- logging
+/// it again here would create a new local event out of a replayed
+/// one, which is exactly what caused the event count to explode into
+/// a runaway feedback loop (pull an event, apply it, that logs a new
+/// event, push it, peer applies it, that logs another new event on
+/// their side, pull it again, forever).
+pub(crate) fn create_tag_raw(conn: &Connection, name: &str, description: &str) -> Result<i64> {
     conn.execute(
         "INSERT OR IGNORE INTO tags (name, description) VALUES (?1, ?2)",
         [name, description],
     )?;
-    let id = conn.query_row(
+    conn.query_row(
         "SELECT id FROM tags WHERE name = ?1",
         [name],
         |row| row.get(0),
-    )?;
+    )
+}
+
+pub fn create_tag(conn: &Connection, name: &str, description: &str) -> Result<i64> {
+    let id = create_tag_raw(conn, name, description)?;
     let _ = crate::db::sync::log_event(
         conn,
         "create_tag",
@@ -61,6 +72,18 @@ pub fn get_or_create_tag(conn: &Connection, name: &str, description: &str) -> Re
         return Ok(id);
     }
     create_tag(conn, name, description)
+}
+
+/// Same as get_or_create_tag but without logging a sync event -- see
+/// create_tag_raw for why this matters (apply_event uses this).
+pub(crate) fn get_or_create_tag_raw(conn: &Connection, name: &str, description: &str) -> Result<i64> {
+    if let Some((id, _, existing_desc)) = get_tag_by_name(conn, name)? {
+        if existing_desc.is_empty() && !description.is_empty() {
+            update_tag_raw(conn, id, name, description)?;
+        }
+        return Ok(id);
+    }
+    create_tag_raw(conn, name, description)
 }
 
 /// Create a tag with all its parent component tags.
@@ -142,6 +165,17 @@ pub fn get_all_tags(conn: &Connection) -> Result<Vec<(i64, String, String)>> {
 }
 
 /// Update a tag's name and description
+/// Update a tag without logging a sync event -- see create_tag_raw
+/// for why this matters (apply_event uses this to avoid the
+/// replay-feedback-loop bug).
+pub(crate) fn update_tag_raw(conn: &Connection, tag_id: i64, name: &str, description: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE tags SET name = ?1, description = ?2 WHERE id = ?3",
+        [name, description, &tag_id.to_string()],
+    )?;
+    Ok(())
+}
+
 pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str) -> Result<()> {
     // Capture the pre-change name for the sync payload -- tag_id is
     // a local autoincrement value with no meaning on a peer device,
@@ -150,10 +184,7 @@ pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str)
         .query_row("SELECT name FROM tags WHERE id = ?1", [tag_id], |row| row.get(0))
         .ok();
 
-    conn.execute(
-        "UPDATE tags SET name = ?1, description = ?2 WHERE id = ?3",
-        [name, description, &tag_id.to_string()],
-    )?;
+    update_tag_raw(conn, tag_id, name, description)?;
     let _ = crate::db::sync::log_event(
         conn,
         "update_tag",
@@ -162,8 +193,9 @@ pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str)
     Ok(())
 }
 
-/// Delete a tag and all its file associations
-pub fn delete_tag(conn: &Connection, name: &str) -> Result<()> {
+/// Delete a tag without logging a sync event -- see create_tag_raw
+/// for why this matters.
+pub(crate) fn delete_tag_raw(conn: &Connection, name: &str) -> Result<()> {
     if let Some((tag_id, _, _)) = get_tag_by_name(conn, name)? {
         conn.execute(
             "DELETE FROM file_tags WHERE tag_id = ?1",
@@ -173,6 +205,15 @@ pub fn delete_tag(conn: &Connection, name: &str) -> Result<()> {
             "DELETE FROM tags WHERE id = ?1",
             [&tag_id.to_string()],
         )?;
+    }
+    Ok(())
+}
+
+/// Delete a tag and all its file associations
+pub fn delete_tag(conn: &Connection, name: &str) -> Result<()> {
+    let existed = get_tag_by_name(conn, name)?.is_some();
+    delete_tag_raw(conn, name)?;
+    if existed {
         let _ = crate::db::sync::log_event(conn, "delete_tag", &json!({ "name": name }));
     }
     Ok(())

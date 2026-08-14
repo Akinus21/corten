@@ -189,15 +189,16 @@ pub enum ApplyResult {
 }
 
 /// Replay one incoming sync event against the local database. This
-/// is what makes a peer's changes take effect locally. Deliberately
-/// calls straight through the normal db::tags/db::files functions
-/// (create_tag, tag_file, etc.) rather than raw SQL, so applied
-/// changes are indistinguishable from locally-made ones -- including
-/// getting their own sync_log entry, which is what lets a THIRD
-/// device that later syncs with either peer pick up the same change.
-/// The redundant re-log on replay is a little wasteful but harmless:
-/// these operations are idempotent (INSERT OR IGNORE / no-op on
-/// already-matching state).
+/// is what makes a peer's changes take effect locally. Uses the
+/// _raw variants of db::tags/db::files functions (create_tag_raw,
+/// tag_file_raw, etc.) deliberately -- calling the normal logging
+/// versions here would log a NEW local event every time a REPLAYED
+/// event gets applied, which two peers syncing back and forth turns
+/// into an unbounded feedback loop: pull an event, apply it, that
+/// logs a new event, push it, the peer applies it, that logs another
+/// new event on their side, pull it again, forever, multiplying the
+/// event count every cycle. (This is exactly what happened before
+/// this fix -- a few hundred real events exploded into 150,000+.)
 pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
     match event.operation.as_str() {
         "create_tag" => {
@@ -207,7 +208,7 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
             ) else {
                 return ApplyResult::Skipped;
             };
-            match crate::db::tags::create_tag(conn, name, description) {
+            match crate::db::tags::create_tag_raw(conn, name, description) {
                 Ok(_) => ApplyResult::Applied,
                 Err(_) => ApplyResult::Skipped,
             }
@@ -216,7 +217,7 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
             let Some(name) = event.payload.get("name").and_then(|v| v.as_str()) else {
                 return ApplyResult::Skipped;
             };
-            match crate::db::tags::delete_tag(conn, name) {
+            match crate::db::tags::delete_tag_raw(conn, name) {
                 Ok(_) => ApplyResult::Applied,
                 Err(_) => ApplyResult::Skipped,
             }
@@ -236,7 +237,7 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
             let local_tag = crate::db::tags::get_tag_by_name(conn, lookup_name).ok().flatten();
             match local_tag {
                 Some((local_id, _, _)) => {
-                    match crate::db::tags::update_tag(conn, local_id, new_name, description) {
+                    match crate::db::tags::update_tag_raw(conn, local_id, new_name, description) {
                         Ok(_) => ApplyResult::Applied,
                         Err(_) => ApplyResult::Skipped,
                     }
@@ -273,16 +274,16 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
 
             match (event.operation.as_str(), local_path) {
                 ("untag_file", Some(path)) => {
-                    match crate::db::files::untag_file(conn, &path, tag_name) {
+                    match crate::db::files::untag_file_raw(conn, &path, tag_name) {
                         Ok(_) => ApplyResult::Applied,
                         Err(_) => ApplyResult::Skipped,
                     }
                 }
                 ("untag_file", None) => ApplyResult::Skipped, // don't have it, nothing to untag
                 ("tag_file", Some(path)) => {
-                    let tag_id = crate::db::tags::get_or_create_tag(conn, tag_name, "").ok();
+                    let tag_id = crate::db::tags::get_or_create_tag_raw(conn, tag_name, "").ok();
                     match tag_id {
-                        Some(id) => match crate::db::files::tag_file(conn, &path, id) {
+                        Some(id) => match crate::db::files::tag_file_raw(conn, &path, id) {
                             Ok(_) => ApplyResult::Applied,
                             Err(_) => ApplyResult::Skipped,
                         },

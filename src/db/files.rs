@@ -6,7 +6,11 @@ use serde_json::json;
 use crate::db::tags::{get_or_create_tag, parse_tag_path, tag_exists};
 
 /// Associate a file with a tag
-pub fn tag_file(conn: &Connection, file_path: &str, tag_id: i64) -> Result<()> {
+/// Associate a file with a tag without logging a sync event -- see
+/// db::tags::create_tag_raw for why this matters. Returns the
+/// computed content hash so callers that also need to log don't have
+/// to hash the file a second time.
+pub(crate) fn tag_file_raw(conn: &Connection, file_path: &str, tag_id: i64) -> Result<Option<String>> {
     let content_hash = crate::db::hash::hash_file_content(std::path::Path::new(file_path));
     conn.execute(
         "INSERT OR IGNORE INTO file_tags (file_path, tag_id, content_hash) VALUES (?1, ?2, ?3)",
@@ -21,6 +25,12 @@ pub fn tag_file(conn: &Connection, file_path: &str, tag_id: i64) -> Result<()> {
             rusqlite::params![hash, file_path, tag_id],
         )?;
     }
+    Ok(content_hash)
+}
+
+/// Associate a file with a tag
+pub fn tag_file(conn: &Connection, file_path: &str, tag_id: i64) -> Result<()> {
+    let content_hash = tag_file_raw(conn, file_path, tag_id)?;
     log_file_tag_event(conn, "tag_file", file_path, tag_id, content_hash.as_deref());
     Ok(())
 }
@@ -162,6 +172,24 @@ pub fn get_file_tags(conn: &Connection, file_path: &str) -> Result<Vec<String>> 
         .query_map([file_path], |row| row.get(0))?
         .collect::<Result<Vec<_>>>()?;
     Ok(tags)
+}
+
+/// Remove a tag from a file
+/// Remove a tag from a file without logging a sync event -- see
+/// db::tags::create_tag_raw for why this matters.
+pub(crate) fn untag_file_raw(conn: &Connection, file_path: &str, tag_name: &str) -> Result<()> {
+    let tag_id: Option<i64> = conn.query_row(
+        "SELECT id FROM tags WHERE name = ?1",
+        [tag_name],
+        |row| row.get(0),
+    ).ok();
+    if let Some(tag_id) = tag_id {
+        conn.execute(
+            "DELETE FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
+            [file_path, &tag_id.to_string()],
+        )?;
+    }
+    Ok(())
 }
 
 /// Remove a tag from a file
