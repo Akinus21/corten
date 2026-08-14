@@ -19,10 +19,15 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("");
 
-    // Most commands want a fresh log file. Read-only / introspection
-    // commands (help, logs) skip the rotation so they can show history
-    // accumulated by other commands.
-    let should_init = !matches!(cmd, "--help" | "-h" | "help" | "" | "logs");
+    // Only commands that represent the start of a genuinely new
+    // session get a fresh log. Everything else appends -- short-lived,
+    // frequent commands (beams sync, spawned repeatedly by the
+    // threshold trigger and periodic timer; tags; etc.) used to each
+    // rotate the log too, meaning any of them could silently wipe out
+    // another one's just-written entries before `corten logs` ever
+    // got a chance to show them.
+    let should_init = matches!(cmd, "mount" | "ninep-server")
+        || (cmd == "patina" && args.get(2).map(|s| s.as_str()) == Some("serve"));
     if should_init {
         logging::init();
     }
@@ -445,6 +450,7 @@ fn main() {
                 .unwrap()
                 .block_on(commands::cmd_mcp(port));
         }
+        "fsck" => commands::cmd_fsck(),
         "beams" => {
             match args.get(2).map(|s| s.as_str()) {
                 Some("sync") => {

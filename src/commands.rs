@@ -898,6 +898,42 @@ pub fn spawn_background_sync() {
         .spawn();
 }
 
+pub fn cmd_fsck() {
+    let conn = match crate::db::init_db() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("DB error: {}", e);
+            std::process::exit(1);
+        }
+    };
+    match crate::db::fsck::run(&conn) {
+        Ok(report) => {
+            for (old, new) in &report.repaired {
+                println!("Repaired: {} -> {}", old, new);
+            }
+            for old in &report.removed {
+                println!("Removed (file not found anywhere): {}", old);
+            }
+            for (old, candidates) in &report.ambiguous {
+                println!("Ambiguous, needs manual resolution: {}", old);
+                for c in candidates {
+                    println!("    candidate: {}", c);
+                }
+            }
+            println!(
+                "\nfsck complete: {} repaired, {} removed, {} ambiguous (unresolved)",
+                report.repaired.len(),
+                report.removed.len(),
+                report.ambiguous.len()
+            );
+        }
+        Err(e) => {
+            eprintln!("fsck failed: {}", e);
+            std::process::exit(1);
+        }
+    }
+}
+
 pub fn cmd_beams_backfill() {
     let conn = match crate::db::init_db() {
         Ok(c) => c,

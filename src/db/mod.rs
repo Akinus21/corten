@@ -7,6 +7,7 @@
 //! - `query` - Boolean tag query support
 
 pub mod files;
+pub mod fsck;
 pub mod hash;
 pub mod query;
 pub mod schema;
