@@ -651,6 +651,24 @@ pub fn cmd_files(query: &str) {
     }
 }
 
+/// Resolve the stable, PATH-resolved corten binary location (the
+/// Homebrew symlink Homebrew itself keeps pointed at whatever's
+/// current) rather than current_exe(), which resolves through to the
+/// versioned Cellar path -- correct at the moment it's read, but
+/// wrong forever after, since `corten upgrade`'s cleanup step deletes
+/// the old version's directory outright. Any path baked into a
+/// persistent systemd unit file (one that isn't rewritten on every
+/// invocation, like the Beams timer or Patina service) needs this,
+/// not current_exe().
+fn stable_corten_path() -> Option<String> {
+    std::process::Command::new("which")
+        .arg("corten")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 const AUTOMOUNT_SERVICE_NAME: &str = "corten-automount.service";
 
 /// Install and enable a systemd --user unit that runs `corten mount`
@@ -666,14 +684,9 @@ const AUTOMOUNT_SERVICE_NAME: &str = "corten-automount.service";
 /// needed. This function can't set that up itself (writing to
 /// /etc/sudoers.d needs root), so it prints the exact rule to add.
 pub fn enable_automount() {
-    let which_output = std::process::Command::new("which")
-        .arg("corten")
-        .output();
-    let stable_path = match which_output {
-        Ok(out) if out.status.success() => {
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        }
-        _ => {
+    let stable_path = match stable_corten_path() {
+        Some(p) => p,
+        None => {
             eprintln!("Could not find 'corten' on PATH via `which`. Is it installed via Homebrew and on your PATH?");
             return;
         }
@@ -768,10 +781,10 @@ const BEAMS_TIMER_NAME: &str = "corten-beams-sync.timer";
 /// sync` periodically. Like Patina, this never needs root -- it's a
 /// plain scheduled command as the invoking user.
 pub fn start_beams_timer() {
-    let exe = match std::env::current_exe() {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("Could not determine corten executable path: {}", e);
+    let exe = match stable_corten_path() {
+        Some(p) => p,
+        None => {
+            eprintln!("Could not find 'corten' on PATH via `which`. Is it installed via Homebrew and on your PATH?");
             return;
         }
     };
@@ -793,7 +806,7 @@ pub fn start_beams_timer() {
 
     let service_contents = format!(
         "[Unit]\nDescription=Corten Beams sync\n\n[Service]\nType=oneshot\nExecStart={} beams sync\n",
-        exe.to_string_lossy(),
+        exe,
     );
     let timer_contents = format!(
         "[Unit]\nDescription=Run Corten Beams sync every {interval} minutes\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec={interval}min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
@@ -914,10 +927,10 @@ const PATINA_UNIT_NAME: &str = "corten-patina.service";
 /// Patina never needs root, so unlike the 9P server this runs
 /// entirely as the invoking user -- no sudo re-exec required.
 pub fn start_patina() {
-    let exe = match std::env::current_exe() {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("Could not determine corten executable path: {}", e);
+    let exe = match stable_corten_path() {
+        Some(p) => p,
+        None => {
+            eprintln!("Could not find 'corten' on PATH via `which`. Is it installed via Homebrew and on your PATH?");
             return;
         }
     };
@@ -933,7 +946,7 @@ pub fn start_patina() {
     let unit_path = unit_dir.join(PATINA_UNIT_NAME);
     let unit_contents = format!(
         "[Unit]\nDescription=Corten Patina web UI\n\n[Service]\nType=simple\nExecStart={} patina serve\nRestart=on-failure\n",
-        exe.to_string_lossy(),
+        exe,
     );
     if let Err(e) = std::fs::write(&unit_path, unit_contents) {
         eprintln!("Could not write Patina systemd unit: {}", e);
