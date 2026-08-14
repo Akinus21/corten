@@ -366,6 +366,22 @@ fn main() {
             let path = args.get(2).map(|s| s.as_str());
             commands::cmd_suggest(path);
         }
+        "tag-folder" => {
+            let folder = args.get(2).map(|s| s.as_str());
+            let tag = args.get(3).map(|s| s.as_str());
+            let recursive = !args.iter().any(|a| a == "--no-recursive");
+            match (folder, tag) {
+                (Some(f), Some(t)) => {
+                    commands::cmd_tag_folder(f, t, recursive);
+                }
+                _ => {
+                    eprintln!("Usage: corten tag-folder <folder> <tag> [--no-recursive]");
+                    eprintln!("  Tags every file under <folder> with <tag> (auto-creates the tag if needed).");
+                    eprintln!("  Recursive by default -- pass --no-recursive to only tag files directly in <folder>.");
+                    std::process::exit(1);
+                }
+            }
+        }
         "tag" => {
             let file_path = args.get(2).map(|s| s.as_str());
             let tags = args.get(3).map(|s| s.as_str());

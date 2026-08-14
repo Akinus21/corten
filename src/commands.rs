@@ -486,6 +486,87 @@ pub fn cmd_suggest(path: Option<&str>) {
     }
 }
 
+pub fn cmd_tag_folder(folder_path: &str, tag_name: &str, recursive: bool) {
+    let conn = match db::init_db() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error opening database: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let canonical_folder = match std::fs::canonicalize(folder_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("Could not resolve folder path '{}': {}", folder_path, e);
+            std::process::exit(1);
+        }
+    };
+    if !canonical_folder.is_dir() {
+        eprintln!("'{}' is not a directory", folder_path);
+        std::process::exit(1);
+    }
+
+    let tag_name = tag_name.trim().to_lowercase();
+    let tag_id = match db::get_or_create_tag(&conn, &tag_name, "") {
+        Ok(id) => id,
+        Err(e) => {
+            eprintln!("Could not create/find tag '{}': {}", tag_name, e);
+            std::process::exit(1);
+        }
+    };
+
+    println!("Tagging files under {} with '{}'...", canonical_folder.display(), tag_name);
+    let mut tagged = 0usize;
+    let mut skipped = 0usize;
+    tag_folder_walk(&conn, &canonical_folder, tag_id, recursive, &mut tagged, &mut skipped);
+
+    println!(
+        "Done: tagged {} file(s) with '{}'{}.",
+        tagged,
+        tag_name,
+        if skipped > 0 { format!(" ({} skipped -- hidden or unreadable)", skipped) } else { String::new() }
+    );
+}
+
+fn tag_folder_walk(
+    conn: &rusqlite::Connection,
+    dir: &std::path::Path,
+    tag_id: i64,
+    recursive: bool,
+    tagged: &mut usize,
+    skipped: &mut usize,
+) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            *skipped += 1;
+            continue;
+        }
+        if path.is_dir() {
+            if recursive {
+                tag_folder_walk(conn, &path, tag_id, recursive, tagged, skipped);
+            }
+            continue;
+        }
+        let canonical_file = path.to_string_lossy().to_string();
+        match db::tag_file(conn, &canonical_file, tag_id) {
+            Ok(_) => {
+                *tagged += 1;
+                if *tagged % 50 == 0 {
+                    println!("  ...{} files tagged so far", tagged);
+                }
+            }
+            Err(_) => *skipped += 1,
+        }
+    }
+}
+
 pub fn cmd_tag(file_path: &str, tags_input: &str) {
     let conn = match db::init_db() {
         Ok(c) => c,
