@@ -86,7 +86,51 @@ pub fn log_event(conn: &Connection, operation: &str, payload: &Value) -> Result<
         "INSERT INTO sync_log (device_id, operation, payload, timestamp) VALUES (?1, ?2, ?3, ?4)",
         rusqlite::params![device_id, operation, payload.to_string(), timestamp],
     )?;
+    maybe_trigger_threshold_sync(conn, &device_id);
     Ok(())
+}
+
+/// Trigger an immediate background sync once enough unsynced local
+/// events have piled up, rather than waiting for the periodic timer.
+/// Debounced with a cooldown so a burst of activity (e.g. backfill,
+/// or tagging a folder full of files) doesn't spawn a redundant sync
+/// process per event -- only the first event to cross the threshold
+/// within a cooldown window actually spawns one.
+fn maybe_trigger_threshold_sync(conn: &Connection, device_id: &str) {
+    let config = crate::ai::config::load_beams_config();
+    if config.peer_url.is_empty() || config.sync_event_threshold == 0 {
+        return;
+    }
+
+    let pushed_cursor = get_cursor(conn, "beams_pushed_cursor");
+    let unsynced = get_own_events_since(conn, pushed_cursor, device_id)
+        .map(|v| v.len())
+        .unwrap_or(0);
+    if unsynced < config.sync_event_threshold as usize {
+        return;
+    }
+
+    const COOLDOWN_SECS: i64 = 30;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let last_trigger = get_cursor(conn, "beams_last_threshold_trigger");
+    if now - last_trigger < COOLDOWN_SECS {
+        return;
+    }
+    let _ = set_cursor(conn, "beams_last_threshold_trigger", now);
+
+    // Fire and forget -- same detached-process pattern as
+    // commands::spawn_background_sync, duplicated here rather than
+    // called cross-module to keep db::sync self-contained.
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe)
+            .args(["beams", "sync"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
 }
 
 /// Where uploaded/downloaded blobs land before being tagged --

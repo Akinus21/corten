@@ -142,6 +142,7 @@ client_id = ""
 client_secret = ""
 audience = ""
 sync_interval_minutes = 5
+sync_event_threshold = 15
 "#;
     std::fs::write(config_path, default_config)
 }
@@ -190,6 +191,12 @@ pub struct BeamsConfig {
     /// `corten beams start`.
     #[serde(default)]
     pub sync_interval_minutes: u32,
+    /// Trigger an immediate sync once this many local unsynced
+    /// events have accumulated, rather than waiting for the next
+    /// periodic timer tick -- adapts to actual activity instead of a
+    /// fixed interval. 0 disables this (periodic timer only).
+    #[serde(default)]
+    pub sync_event_threshold: u32,
 }
 
 /// Load Beams configuration from ~/.config/corten/config.toml
