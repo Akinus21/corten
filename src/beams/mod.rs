@@ -254,5 +254,9 @@ pub fn routes(storage_root: std::path::PathBuf) -> Router {
         .route("/beams/pull", get(pull))
         .route("/beams/blob/:hash", get(download_blob).post(upload_blob))
         .route_layer(axum::middleware::from_fn(require_auth))
+        // axum's default request body limit is 2MB, easily exceeded by
+        // a push batch with many events or a blob upload for a real
+        // file. 1GB is generous without being fully unbounded.
+        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024 * 1024))
         .with_state(state)
 }
