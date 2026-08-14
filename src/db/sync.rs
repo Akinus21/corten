@@ -110,13 +110,13 @@ fn maybe_trigger_threshold_sync(conn: &Connection, device_id: &str) {
         return;
     }
 
-    const COOLDOWN_SECS: i64 = 30;
+    let cooldown_secs = if config.sync_cooldown_seconds == 0 { 30 } else { config.sync_cooldown_seconds as i64 };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let last_trigger = get_cursor(conn, "beams_last_threshold_trigger");
-    if now - last_trigger < COOLDOWN_SECS {
+    if now - last_trigger < cooldown_secs {
         return;
     }
     let _ = set_cursor(conn, "beams_last_threshold_trigger", now);
