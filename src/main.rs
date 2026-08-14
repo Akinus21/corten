@@ -156,21 +156,55 @@ fn main() {
                 let mp_for_check = lookup_mountpoint.clone();
                 if is_mounted(&mp_for_check) {
                     eprintln!("Existing mount detected at {}. Unmounting first...", mp_for_check);
-                    let unmount_output = std::process::Command::new("umount")
-                        .arg(&mp_for_check)
-                        .output();
-                    match unmount_output {
-                        Ok(out) if out.status.success() => {
-                            eprintln!("Unmounted {}.", mp_for_check);
+                    // Loop rather than a single attempt -- if mounts
+                    // ever stacked (e.g. two `corten mount` invocations
+                    // overlapping, such as the periodic sync timer and
+                    // a manual mount both racing), a single umount only
+                    // pops one layer and leaves the rest, silently
+                    // growing the stack over repeated invocations.
+                    let mut attempts = 0;
+                    let mut last_failure: Option<String> = None;
+                    while is_mounted(&mp_for_check) && attempts < 10 {
+                        let unmount_output = std::process::Command::new("umount")
+                            .arg(&mp_for_check)
+                            .output();
+                        match unmount_output {
+                            Ok(out) if out.status.success() => {
+                                eprintln!("Unmounted a layer at {}.", mp_for_check);
+                                last_failure = None;
+                            }
+                            Ok(out) => {
+                                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                                last_failure = Some(stderr);
+                                break;
+                            }
+                            Err(e) => {
+                                last_failure = Some(e.to_string());
+                                break;
+                            }
                         }
-                        Ok(out) => {
-                            let stderr = String::from_utf8_lossy(&out.stderr);
-                            eprintln!("Auto-unmount of {} failed: {}. Continuing anyway.", mp_for_check, stderr.trim());
-                        }
-                        Err(e) => {
-                            eprintln!("Auto-unmount of {} failed: {}. Continuing anyway.", mp_for_check, e);
-                        }
+                        attempts += 1;
                     }
+
+                    // If it's still mounted, something is genuinely
+                    // holding it open (e.g. Nautilus or a terminal with
+                    // its working directory inside the mount) -- stop
+                    // here and say so clearly. Falling through to mount
+                    // anyway would stack a new layer on top of the
+                    // stuck one instead of fixing anything.
+                    if is_mounted(&mp_for_check) {
+                        eprintln!();
+                        eprintln!("Could not unmount {} -- it's still in use.", mp_for_check);
+                        if let Some(reason) = &last_failure {
+                            eprintln!("Reason: {}", reason);
+                        }
+                        eprintln!("This usually means a file manager (e.g. Nautilus) or a terminal has");
+                        eprintln!("a window/tab open inside the mount, or a program has a file open there.");
+                        eprintln!("Close whatever's using it, then run `corten mount` again.");
+                        eprintln!("Refusing to mount on top of the existing mount.");
+                        std::process::exit(1);
+                    }
+                    eprintln!("{} fully unmounted.", mp_for_check);
                 }
 
                 if !commands::is_server_running() {
