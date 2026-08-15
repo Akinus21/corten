@@ -563,7 +563,7 @@ fn tag_folder_walk(
 
         let tag_id = match current_tag_id {
             Some(id) => id,
-            None => match db::get_or_create_tag(conn, current_tag_name, "") {
+            None => match db::create_tag_with_parents(conn, current_tag_name, &[]) {
                 Ok(id) => {
                     current_tag_id = Some(id);
                     id
