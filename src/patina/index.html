@@ -72,6 +72,7 @@
 <script>
 let tags = [];
 let currentTagId = null;
+let expandedPaths = new Set();
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -103,13 +104,44 @@ function buildTree(flatTags) {
   return tree;
 }
 
+function hasChildren(entry) {
+  return Object.keys(entry.children).length > 0;
+}
+
 function renderTree(node, container, depth) {
   for (const key of Object.keys(node).sort()) {
     const entry = node[key];
-    const div = document.createElement('div');
-    div.className = 'tag-item' + (entry.tag && entry.tag.id === currentTagId ? ' active' : '');
-    div.style.paddingLeft = (10 + depth * 14) + 'px';
-    div.textContent = key;
+    const fullPath = entry.tag ? entry.tag.name : null;
+    const expandable = hasChildren(entry);
+    const isExpanded = fullPath && expandedPaths.has(fullPath);
+
+    const row = document.createElement('div');
+    row.className = 'tag-item' + (entry.tag && entry.tag.id === currentTagId ? ' active' : '');
+    row.style.paddingLeft = (depth * 14) + 'px';
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+
+    const toggle = document.createElement('span');
+    toggle.style.width = '16px';
+    toggle.style.display = 'inline-block';
+    toggle.style.cursor = expandable ? 'pointer' : 'default';
+    toggle.style.userSelect = 'none';
+    toggle.textContent = expandable ? (isExpanded ? '▾' : '▸') : '';
+    if (expandable) {
+      toggle.onclick = (e) => {
+        e.stopPropagation();
+        if (isExpanded) expandedPaths.delete(fullPath);
+        else expandedPaths.add(fullPath);
+        renderSidebar();
+      };
+    }
+    row.appendChild(toggle);
+
+    const label = document.createElement('span');
+    label.textContent = key;
+    label.style.flex = '1';
+    row.appendChild(label);
+
     if (entry.tag) {
       const actions = document.createElement('span');
       actions.className = 'tag-actions';
@@ -121,19 +153,26 @@ function renderTree(node, container, depth) {
         if (choice === 'edit') editTag(entry.tag);
         else if (choice === 'delete') deleteTag(entry.tag);
       };
-      div.appendChild(actions);
-      div.onclick = () => selectTag(entry.tag.id, entry.tag.name);
+      row.appendChild(actions);
+      row.onclick = () => selectTag(entry.tag.id, entry.tag.name);
     }
-    container.appendChild(div);
-    renderTree(entry.children, container, depth + 1);
+
+    container.appendChild(row);
+    if (expandable && isExpanded) {
+      renderTree(entry.children, container, depth + 1);
+    }
   }
+}
+
+function renderSidebar() {
+  const container = document.getElementById('tag-tree');
+  container.innerHTML = '';
+  renderTree(buildTree(tags), container, 0);
 }
 
 async function loadTags() {
   tags = await api('/api/tags');
-  const container = document.getElementById('tag-tree');
-  container.innerHTML = '';
-  renderTree(buildTree(tags), container, 0);
+  renderSidebar();
 }
 
 async function editTag(tag) {
