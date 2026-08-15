@@ -1262,17 +1262,17 @@ pub fn cmd_delete_tag(tag_name: &str, force: bool) {
         }
     };
 
-    if !all_tags.iter().any(|(_, name, _)| name == tag_name) {
-        eprintln!("No such tag: {}", tag_name);
-        std::process::exit(1);
-    }
-
     let prefix = format!("{}/", tag_name);
     let affected: Vec<String> = all_tags
         .iter()
         .filter(|(_, name, _)| name == tag_name || name.starts_with(&prefix))
         .map(|(_, name, _)| name.clone())
         .collect();
+
+    if affected.is_empty() {
+        eprintln!("No such tag: {}", tag_name);
+        std::process::exit(1);
+    }
 
     let has_children = affected.len() > 1;
     let has_files = match db::get_all_file_tags(&conn) {
