@@ -467,6 +467,19 @@ fn main() {
                 .block_on(commands::cmd_mcp(port));
         }
         "fsck" => commands::cmd_fsck(),
+        "delete-tag" => {
+            let name = args.get(2).map(|s| s.as_str());
+            let force = args.iter().any(|a| a == "--force");
+            match name {
+                Some(n) => commands::cmd_delete_tag(n, force),
+                None => {
+                    eprintln!("Usage: corten delete-tag <name> [--force]");
+                    eprintln!("  Deletes a tag. Refuses if it has nested tags or tagged files unless --force is given.");
+                    eprintln!("  --force deletes the tag and its entire subtree. Real files are never deleted, only untagged.");
+                    std::process::exit(1);
+                }
+            }
+        }
         "beams" => {
             match args.get(2).map(|s| s.as_str()) {
                 Some("sync") => {

@@ -1000,6 +1000,73 @@ pub fn spawn_background_sync() {
         .spawn();
 }
 
+pub fn cmd_delete_tag(tag_name: &str, force: bool) {
+    let conn = match db::init_db() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error opening database: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let all_tags = match db::get_all_tags(&conn) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Error reading tags: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    if !all_tags.iter().any(|(_, name, _)| name == tag_name) {
+        eprintln!("No such tag: {}", tag_name);
+        std::process::exit(1);
+    }
+
+    let prefix = format!("{}/", tag_name);
+    let affected: Vec<String> = all_tags
+        .iter()
+        .filter(|(_, name, _)| name == tag_name || name.starts_with(&prefix))
+        .map(|(_, name, _)| name.clone())
+        .collect();
+
+    let has_children = affected.len() > 1;
+    let has_files = match db::get_all_file_tags(&conn) {
+        Ok(file_tags) => file_tags.iter().any(|(_, _, tn, _)| affected.contains(tn)),
+        Err(_) => false,
+    };
+
+    if (has_children || has_files) && !force {
+        eprintln!("'{}' has nested tags and/or tagged files -- refusing to delete.", tag_name);
+        if has_children {
+            eprintln!("  Nested tags that would also be deleted: {}", affected.len() - 1);
+        }
+        if has_files {
+            eprintln!("  Files would be untagged (not deleted -- real files are never touched).");
+        }
+        eprintln!("Run with --force to delete '{}' and everything under it.", tag_name);
+        std::process::exit(1);
+    }
+
+    // Delete deepest-first so a tag's children are always gone before
+    // the tag itself, even though delete_tag also cleans up its own
+    // file_tags rows regardless of order.
+    let mut ordered = affected.clone();
+    ordered.sort_by_key(|n| std::cmp::Reverse(n.len()));
+
+    let mut deleted = 0usize;
+    for name in &ordered {
+        match db::delete_tag(&conn, name) {
+            Ok(_) => deleted += 1,
+            Err(e) => eprintln!("Failed to delete '{}': {}", name, e),
+        }
+    }
+
+    println!(
+        "Deleted {} tag(s). Real files were never touched, only untagged.",
+        deleted
+    );
+}
+
 pub fn cmd_fsck() {
     let conn = match crate::db::init_db() {
         Ok(c) => c,
