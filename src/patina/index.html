@@ -23,7 +23,10 @@
   #new-tag-form input { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
   #drop-zone { border: 2px dashed #444; border-radius: 8px; padding: 24px; text-align: center; color: #888; margin-bottom: 16px; }
   #drop-zone.dragover { border-color: #34506e; color: #ddd; background: #1f2937; }
-  .row-actions button { margin-right: 4px; }
+  .row-menu-toggle { padding: 2px 8px; font-size: 16px; line-height: 1; }
+  .row-menu { position: absolute; right: 0; top: 100%; z-index: 10; background: #2a2a2a; border: 1px solid #444; border-radius: 6px; min-width: 120px; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
+  .row-menu-item { padding: 8px 12px; cursor: pointer; white-space: nowrap; }
+  .row-menu-item:hover { background: #3a3a3a; }
   h2 { margin-top: 0; }
   #settings-btn { display: block; width: 100%; margin-top: 10px; }
   #settings-modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); align-items: center; justify-content: center; }
@@ -231,35 +234,53 @@ async function loadFiles() {
       <td class="row-actions"></td>
     `;
     const actions = tr.querySelector('.row-actions');
+    actions.style.position = 'relative';
 
-    const dl = document.createElement('button');
-    dl.textContent = 'Download';
-    dl.onclick = () => downloadFile(f.file_path, f.name);
-    actions.appendChild(dl);
+    const toggle = document.createElement('button');
+    toggle.className = 'row-menu-toggle';
+    toggle.textContent = '⋮';
+    toggle.title = 'Actions';
+    actions.appendChild(toggle);
 
-    const rn = document.createElement('button');
-    rn.textContent = 'Rename';
-    rn.onclick = () => renameFile(f.file_path, f.name);
-    actions.appendChild(rn);
+    const menu = document.createElement('div');
+    menu.className = 'row-menu';
+    menu.style.display = 'none';
+    const menuItems = [
+      ['Download', () => downloadFile(f.file_path, f.name)],
+      ['Rename', () => renameFile(f.file_path, f.name)],
+      ['Copy to...', () => copyFile(f.file_path)],
+      ['Move to...', () => moveFile(f.file_path)],
+      ['Remove', () => removeFile(f.file_path)],
+    ];
+    for (const [label, handler] of menuItems) {
+      const item = document.createElement('div');
+      item.className = 'row-menu-item';
+      item.textContent = label;
+      item.onclick = (e) => {
+        e.stopPropagation();
+        menu.style.display = 'none';
+        handler();
+      };
+      menu.appendChild(item);
+    }
+    actions.appendChild(menu);
 
-    const cp = document.createElement('button');
-    cp.textContent = 'Copy to...';
-    cp.onclick = () => copyFile(f.file_path);
-    actions.appendChild(cp);
-
-    const mv = document.createElement('button');
-    mv.textContent = 'Move to...';
-    mv.onclick = () => moveFile(f.file_path);
-    actions.appendChild(mv);
-
-    const rm = document.createElement('button');
-    rm.textContent = 'Remove';
-    rm.onclick = () => removeFile(f.file_path);
-    actions.appendChild(rm);
+    toggle.onclick = (e) => {
+      e.stopPropagation();
+      const isOpen = menu.style.display !== 'none';
+      // Close any other open menus first, then toggle this one.
+      document.querySelectorAll('.row-menu').forEach(m => m.style.display = 'none');
+      menu.style.display = isOpen ? 'none' : 'block';
+    };
 
     rows.appendChild(tr);
   }
 }
+
+// Close any open row menu when clicking anywhere else on the page.
+document.addEventListener('click', () => {
+  document.querySelectorAll('.row-menu').forEach(m => m.style.display = 'none');
+});
 
 async function downloadFile(file_path, name) {
   const res = await fetch('/api/files/download', {
