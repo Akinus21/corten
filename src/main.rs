@@ -466,7 +466,46 @@ fn main() {
                 .unwrap()
                 .block_on(commands::cmd_mcp(port));
         }
+        "watch" => {
+            let action = args.get(2).map(|s| s.as_str());
+            match action {
+                Some("scan") => commands::cmd_watch_scan(),
+                Some("start") => commands::start_watcher_timer(),
+                Some("stop") => commands::stop_watcher_timer(),
+                Some("status") => commands::watcher_timer_status(),
+                _ => {
+                    eprintln!("Usage: corten watch <scan|start|stop|status>");
+                    eprintln!("  scan   - run one pass now, tagging any new files in configured watch dirs");
+                    eprintln!("  start  - enable periodic scanning (systemd timer)");
+                    eprintln!("  stop   - disable periodic scanning");
+                    eprintln!("  status - show the timer's current status");
+                    std::process::exit(1);
+                }
+            }
+        }
         "fsck" => commands::cmd_fsck(),
+        "file-history" => {
+            let target = args.get(2).map(|s| s.as_str());
+            match target {
+                Some(t) => commands::cmd_file_history(t),
+                None => {
+                    eprintln!("Usage: corten file-history <tag>/<filename>");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "restore-version" => {
+            let target = args.get(2).map(|s| s.as_str());
+            let version_id = args.get(3).and_then(|s| s.parse::<i64>().ok());
+            match (target, version_id) {
+                (Some(t), Some(id)) => commands::cmd_restore_version(t, id),
+                _ => {
+                    eprintln!("Usage: corten restore-version <tag>/<filename> <version-id>");
+                    eprintln!("  Run `corten file-history <tag>/<filename>` first to see available version ids.");
+                    std::process::exit(1);
+                }
+            }
+        }
         "delete-tag" => {
             let name = args.get(2).map(|s| s.as_str());
             let force = args.iter().any(|a| a == "--force");

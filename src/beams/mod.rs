@@ -114,7 +114,7 @@ async fn push(State(state): State<Arc<BeamsState>>, Json(input): Json<PushIn>) -
                         }
                         let tag_id = db::tags::get_or_create_tag_raw(&conn, tn, "").ok()?;
                         let path_str = staged_path.to_string_lossy().to_string();
-                        db::files::tag_file_raw(&conn, &path_str, tag_id).ok().map(|_| ())
+                        db::files::tag_file_raw(&conn, &path_str, tag_id, Some(event.timestamp)).ok().map(|_| ())
                     });
                     if tagged.is_some() {
                         applied += 1;

@@ -486,6 +486,134 @@ pub fn cmd_suggest(path: Option<&str>) {
     }
 }
 
+/// Scan all configured watch directories and tag any new files found
+/// under them, mirroring their folder structure as nested tags (same
+/// as `corten tag-folder`). Safe to run repeatedly/periodically --
+/// already-tagged files are silent no-ops, so this only does
+/// meaningful work for genuinely new files since the last scan.
+const WATCHER_SERVICE_NAME: &str = "corten-watcher-scan.service";
+const WATCHER_TIMER_NAME: &str = "corten-watcher-scan.timer";
+
+pub fn start_watcher_timer() {
+    let exe = match stable_corten_path() {
+        Some(p) => p,
+        None => {
+            eprintln!("Could not find 'corten' on PATH via `which`. Is it installed via Homebrew and on your PATH?");
+            return;
+        }
+    };
+    let config = crate::ai::config::load_watcher_config();
+    if config.watch_dirs.is_empty() {
+        eprintln!("No watch directories configured. Set [watcher] watch_dirs in ~/.config/corten/config.toml first.");
+        return;
+    }
+    let interval = if config.scan_interval_minutes == 0 { 10 } else { config.scan_interval_minutes };
+
+    let unit_dir = crate::ai::config::get_real_home_dir()
+        .join(".config")
+        .join("systemd")
+        .join("user");
+    if let Err(e) = std::fs::create_dir_all(&unit_dir) {
+        eprintln!("Could not create systemd user unit directory: {}", e);
+        return;
+    }
+
+    let service_contents = format!(
+        "[Unit]\nDescription=Corten watch directory scan\n\n[Service]\nType=oneshot\nExecStart={} watch scan\n",
+        exe,
+    );
+    let timer_contents = format!(
+        "[Unit]\nDescription=Run Corten watch directory scan every {interval} minutes\n\n[Timer]\nOnActiveSec=30sec\nOnBootSec=1min\nOnUnitActiveSec={interval}min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
+        interval = interval,
+    );
+
+    if std::fs::write(unit_dir.join(WATCHER_SERVICE_NAME), service_contents).is_err()
+        || std::fs::write(unit_dir.join(WATCHER_TIMER_NAME), timer_contents).is_err()
+    {
+        eprintln!("Could not write watcher systemd units");
+        return;
+    }
+
+    let systemctl = |args: &[&str]| -> bool {
+        std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+
+    systemctl(&["daemon-reload"]);
+    if systemctl(&["enable", "--now", WATCHER_TIMER_NAME]) {
+        println!("Watch directory scanning started (every {} minutes).", interval);
+    } else {
+        eprintln!("Failed to start watcher timer. Check: systemctl --user status {}", WATCHER_TIMER_NAME);
+    }
+}
+
+pub fn stop_watcher_timer() {
+    let stopped = std::process::Command::new("systemctl")
+        .args(["--user", "disable", "--now", WATCHER_TIMER_NAME])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if stopped {
+        println!("Watch directory scanning stopped.");
+    } else {
+        eprintln!("Watcher timer was not running (or failed to stop).");
+    }
+}
+
+pub fn watcher_timer_status() {
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "status", WATCHER_TIMER_NAME, "--no-pager"])
+        .status();
+}
+
+pub fn cmd_watch_scan() {
+    let config = crate::ai::config::load_watcher_config();
+    if config.watch_dirs.is_empty() {
+        println!("No watch directories configured. Set [watcher] watch_dirs in ~/.config/corten/config.toml");
+        return;
+    }
+
+    let conn = match db::init_db() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error opening database: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    for dir in &config.watch_dirs {
+        let expanded = if let Some(rest) = dir.strip_prefix("~/") {
+            crate::ai::config::get_real_home_dir().join(rest)
+        } else if dir == "~" {
+            crate::ai::config::get_real_home_dir()
+        } else {
+            std::path::PathBuf::from(dir)
+        };
+        let canonical = match std::fs::canonicalize(&expanded) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("Skipping watch dir '{}': {}", dir, e);
+                continue;
+            }
+        };
+        let tag_name = canonical
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_else(|| "watched".to_string());
+
+        let mut tagged = 0usize;
+        let mut skipped = 0usize;
+        tag_folder_walk(&conn, &canonical, &tag_name, true, &mut tagged, &mut skipped);
+        if tagged > 0 {
+            println!("{}: tagged {} new file(s) as '{}'", dir, tagged, tag_name);
+        }
+    }
+}
+
 pub fn cmd_tag_folder(folder_path: &str, tag_name: &str, recursive: bool) {
     let conn = match db::init_db() {
         Ok(c) => c,
@@ -998,6 +1126,123 @@ pub fn spawn_background_sync() {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
+}
+
+/// Split "tag/path/filename" into (tag_name, file_name) -- the tag
+/// is everything except the last component, which is the filename.
+fn split_tag_and_filename(input: &str) -> Option<(String, String)> {
+    let trimmed = input.trim_matches('/');
+    let idx = trimmed.rfind('/')?;
+    let (tag, file) = trimmed.split_at(idx);
+    Some((tag.to_string(), file.trim_start_matches('/').to_string()))
+}
+
+pub fn cmd_file_history(tag_and_filename: &str) {
+    let Some((tag_name, file_name)) = split_tag_and_filename(tag_and_filename) else {
+        eprintln!("Usage: corten file-history <tag>/<filename>");
+        std::process::exit(1);
+    };
+    let conn = match db::init_db() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error opening database: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let mut stmt = match conn.prepare(
+        "SELECT id, content_hash, device_id, timestamp FROM file_versions WHERE tag_name = ?1 AND file_name = ?2 ORDER BY timestamp DESC",
+    ) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("DB error: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let versions: Vec<(i64, String, String, i64)> = stmt
+        .query_map(rusqlite::params![tag_name, file_name], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+        .unwrap_or_default();
+
+    if versions.is_empty() {
+        println!("No archived versions for {}/{}.", tag_name, file_name);
+        return;
+    }
+    println!("Archived versions of {}/{} (newest first):", tag_name, file_name);
+    for (id, hash, device_id, ts) in &versions {
+        let when = std::process::Command::new("date")
+            .arg("-d")
+            .arg(format!("@{}", ts))
+            .arg("+%Y-%m-%d %H:%M:%S")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_else(|| ts.to_string());
+        println!("  [{}] {} -- from device {} -- hash {}", id, when, device_id, &hash[..hash.len().min(12)]);
+    }
+    println!("\nRun `corten restore-version {} <id>` to bring one back as the current version.", tag_and_filename);
+}
+
+pub fn cmd_restore_version(tag_and_filename: &str, version_id: i64) {
+    let Some((tag_name, file_name)) = split_tag_and_filename(tag_and_filename) else {
+        eprintln!("Usage: corten restore-version <tag>/<filename> <version-id>");
+        std::process::exit(1);
+    };
+    let conn = match db::init_db() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error opening database: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let archived_path: Option<String> = conn
+        .query_row(
+            "SELECT archived_path FROM file_versions WHERE id = ?1 AND tag_name = ?2 AND file_name = ?3",
+            rusqlite::params![version_id, tag_name, file_name],
+            |row| row.get(0),
+        )
+        .ok();
+    let Some(archived_path) = archived_path else {
+        eprintln!("No such version: id {} for {}/{}", version_id, tag_name, file_name);
+        std::process::exit(1);
+    };
+    if !std::path::Path::new(&archived_path).exists() {
+        eprintln!("Archived bytes for this version are missing on disk ({}).", archived_path);
+        std::process::exit(1);
+    }
+
+    // Restore into managed storage under its original name, then tag
+    // it normally -- this logs a fresh tag_file event with the
+    // current timestamp, so it correctly wins as the new active
+    // version, and whatever it replaces gets archived in turn via
+    // the same conflict-resolution path as any other edit.
+    let home = crate::ai::config::get_real_home_dir();
+    let dest_dir = home.join("Documents");
+    if let Err(e) = std::fs::create_dir_all(&dest_dir) {
+        eprintln!("Could not create restore destination: {}", e);
+        std::process::exit(1);
+    }
+    let dest_path = dest_dir.join(&file_name);
+    if let Err(e) = std::fs::copy(&archived_path, &dest_path) {
+        eprintln!("Could not restore file: {}", e);
+        std::process::exit(1);
+    }
+
+    let tag_id = match db::create_tag_with_parents(&conn, &tag_name, &[]) {
+        Ok(id) => id,
+        Err(e) => {
+            eprintln!("Could not resolve tag '{}': {}", tag_name, e);
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = db::files::tag_file(&conn, &dest_path.to_string_lossy(), tag_id) {
+        eprintln!("Restored the file but could not tag it: {}", e);
+        std::process::exit(1);
+    }
+
+    println!("Restored version {} of {}/{} to {}.", version_id, tag_name, file_name, dest_path.display());
 }
 
 pub fn cmd_delete_tag(tag_name: &str, force: bool) {

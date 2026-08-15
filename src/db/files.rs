@@ -10,11 +10,12 @@ use crate::db::tags::{get_or_create_tag, parse_tag_path, tag_exists};
 /// db::tags::create_tag_raw for why this matters. Returns the
 /// computed content hash so callers that also need to log don't have
 /// to hash the file a second time.
-pub(crate) fn tag_file_raw(conn: &Connection, file_path: &str, tag_id: i64) -> Result<Option<String>> {
+pub(crate) fn tag_file_raw(conn: &Connection, file_path: &str, tag_id: i64, timestamp: Option<i64>) -> Result<Option<String>> {
     let content_hash = crate::db::hash::hash_file_content(std::path::Path::new(file_path));
+    let ts = timestamp.unwrap_or_else(crate::db::sync::current_timestamp);
     conn.execute(
-        "INSERT OR IGNORE INTO file_tags (file_path, tag_id, content_hash) VALUES (?1, ?2, ?3)",
-        rusqlite::params![file_path, tag_id, content_hash],
+        "INSERT OR IGNORE INTO file_tags (file_path, tag_id, content_hash, last_modified) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![file_path, tag_id, content_hash, ts],
     )?;
     // If the row already existed (INSERT OR IGNORE no-op'd) but
     // didn't have a hash yet -- e.g. rows created before this column
@@ -31,7 +32,7 @@ pub(crate) fn tag_file_raw(conn: &Connection, file_path: &str, tag_id: i64) -> R
 
 /// Associate a file with a tag
 pub fn tag_file(conn: &Connection, file_path: &str, tag_id: i64) -> Result<()> {
-    let content_hash = tag_file_raw(conn, file_path, tag_id)?;
+    let content_hash = tag_file_raw(conn, file_path, tag_id, None)?;
     log_file_tag_event(conn, "tag_file", file_path, tag_id, content_hash.as_deref());
     Ok(())
 }
@@ -50,6 +51,30 @@ pub fn find_file_by_content_hash(conn: &Connection, content_hash: &str) -> Resul
     .ok()
     .map(Ok)
     .transpose()
+}
+
+/// Find an existing tagged file under the same tag whose basename
+/// matches -- used to detect content conflicts. Paths differ across
+/// devices, so (tag, filename) is the practical stand-in for "same
+/// logical document" rather than an exact path match. Returns
+/// (file_path, content_hash, last_modified) for whatever's currently
+/// tagged there, if anything.
+pub(crate) fn find_existing_version(
+    conn: &Connection,
+    tag_id: i64,
+    file_name: &str,
+) -> Result<Option<(String, String, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT file_path, content_hash, last_modified FROM file_tags WHERE tag_id = ?1 AND content_hash IS NOT NULL",
+    )?;
+    let rows: Vec<(String, String, i64)> = stmt
+        .query_map([tag_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+    Ok(rows.into_iter().find(|(path, _, _)| {
+        std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).as_deref() == Some(file_name)
+    }))
 }
 
 /// Log a tag_file/untag_file sync event, identifying the file by

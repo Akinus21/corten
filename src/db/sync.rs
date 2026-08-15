@@ -17,6 +17,16 @@ use rusqlite::{Connection, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+/// Current unix timestamp in seconds. Shared helper so tag and file
+/// mutation code has one consistent way to stamp local changes,
+/// matching the timestamps already carried by sync events.
+pub(crate) fn current_timestamp() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncEvent {
     pub id: i64,
@@ -158,6 +168,48 @@ fn maybe_trigger_threshold_sync(conn: &Connection, device_id: &str) {
 /// Where uploaded/downloaded blobs land before being tagged --
 /// matches the same convention used by the 9P server's managed
 /// storage and beams's upload/download handlers.
+/// Where superseded file versions get archived when a content
+/// conflict resolves -- content-addressed by hash, same convention
+/// as staging_dir, so identical old versions from different
+/// conflicts aren't duplicated on disk.
+fn versions_dir() -> std::path::PathBuf {
+    let root = if let Ok(r) = std::env::var("CORTEN_STORAGE_ROOT") {
+        std::path::PathBuf::from(r)
+    } else {
+        crate::ai::config::get_real_home_dir().join(".local/share/corten/files")
+    };
+    root.join("_versions")
+}
+
+/// Archive a superseded file version before it's replaced, so a
+/// content conflict's "losing" version is demoted rather than
+/// destroyed -- it can be listed and restored later via
+/// corten file-history / corten restore-version. Best-effort: if
+/// archiving fails (e.g. the source file vanished), that's logged
+/// but doesn't block the conflict resolution itself from proceeding.
+fn archive_file_version(
+    conn: &Connection,
+    tag_name: &str,
+    file_name: &str,
+    content_hash: &str,
+    device_id: &str,
+    timestamp: i64,
+    current_path: &std::path::Path,
+) {
+    let dir = versions_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let archived_path = dir.join(content_hash);
+    if !archived_path.exists() && std::fs::copy(current_path, &archived_path).is_err() {
+        return; // couldn't archive the bytes; don't record a version pointing at nothing
+    }
+    let _ = conn.execute(
+        "INSERT INTO file_versions (tag_name, file_name, content_hash, device_id, timestamp, archived_path) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![tag_name, file_name, content_hash, device_id, timestamp, archived_path.to_string_lossy()],
+    );
+}
+
 fn staging_dir() -> std::path::PathBuf {
     let root = if let Ok(r) = std::env::var("CORTEN_STORAGE_ROOT") {
         std::path::PathBuf::from(r)
@@ -366,10 +418,49 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
                     }
                     let tag_id = crate::db::tags::get_or_create_tag_raw(conn, tag_name, "").ok();
                     match tag_id {
-                        Some(id) => match crate::db::files::tag_file_raw(conn, &path, id) {
-                            Ok(_) => ApplyResult::Applied,
-                            Err(_) => ApplyResult::Skipped,
-                        },
+                        Some(id) => {
+                            // Content conflict check: is there already a
+                            // DIFFERENT file tagged here under the same
+                            // name? If so, two devices edited "the same"
+                            // logical document differently while offline.
+                            let file_name = event.payload.get("file_name").and_then(|v| v.as_str());
+                            if let Some(fname) = file_name {
+                                if let Ok(Some((existing_path, existing_hash, existing_modified))) =
+                                    crate::db::files::find_existing_version(conn, id, fname)
+                                {
+                                    if existing_hash != content_hash {
+                                        if event.timestamp >= existing_modified {
+                                            // Incoming is newer: archive the
+                                            // OLD version before it's
+                                            // replaced, then untag its path
+                                            // so the new one takes over.
+                                            archive_file_version(
+                                                conn, tag_name, fname, &existing_hash,
+                                                "local", existing_modified,
+                                                std::path::Path::new(&existing_path),
+                                            );
+                                            let _ = crate::db::files::untag_file_raw(conn, &existing_path, tag_name);
+                                        } else {
+                                            // Incoming is OLDER: archive IT
+                                            // instead so it's never lost,
+                                            // but don't apply it -- the
+                                            // existing, newer version stays
+                                            // active.
+                                            archive_file_version(
+                                                conn, tag_name, fname, content_hash,
+                                                &event.device_id, event.timestamp,
+                                                std::path::Path::new(&path),
+                                            );
+                                            return ApplyResult::Skipped;
+                                        }
+                                    }
+                                }
+                            }
+                            match crate::db::files::tag_file_raw(conn, &path, id, Some(event.timestamp)) {
+                                Ok(_) => ApplyResult::Applied,
+                                Err(_) => ApplyResult::Skipped,
+                            }
+                        }
                         None => ApplyResult::Skipped,
                     }
                 }

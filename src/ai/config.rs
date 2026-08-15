@@ -121,6 +121,7 @@ model = "minimax-m2.7:cloud"
 enabled = true
 watch_dirs = ["~/Documents", "~/Downloads"]
 auto_tag_threshold = 0.85
+scan_interval_minutes = 10
 
 # Mount configuration
 [mount]
@@ -158,6 +159,8 @@ struct Config {
     patina: PatinaConfig,
     #[serde(default)]
     beams: BeamsConfig,
+    #[serde(default)]
+    watcher: WatcherConfig,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -220,6 +223,35 @@ pub fn load_beams_config() -> BeamsConfig {
     };
     toml::from_str(&contents)
         .map(|config: Config| config.beams)
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct WatcherConfig {
+    /// Directories to watch and auto-tag new files from -- e.g.
+    /// "~/Documents", "~/Downloads". The tag each directory maps to
+    /// is inferred from its lowercased basename ("Documents" ->
+    /// "documents"), matching the naming already used for manual
+    /// `corten tag-folder` runs.
+    #[serde(default)]
+    pub watch_dirs: Vec<String>,
+    /// How often the periodic watcher timer scans for new files, in
+    /// minutes. 0 means "use the default" (10 minutes).
+    #[serde(default)]
+    pub scan_interval_minutes: u32,
+}
+
+pub fn load_watcher_config() -> WatcherConfig {
+    let config_path = get_config_path();
+    if !config_path.exists() {
+        return WatcherConfig::default();
+    }
+    let contents = match std::fs::read_to_string(&config_path) {
+        Ok(c) => c,
+        Err(_) => return WatcherConfig::default(),
+    };
+    toml::from_str(&contents)
+        .map(|config: Config| config.watcher)
         .unwrap_or_default()
 }
 

@@ -54,6 +54,46 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     conn.execute(CREATE_SYNC_LOG_TABLE, [])?;
     migrate_add_content_hash(conn)?;
     migrate_add_tag_conflict_resolution(conn)?;
+    migrate_add_file_versioning(conn)?;
+    Ok(())
+}
+
+/// Migration: add file version history. When a content conflict
+/// resolves (two devices edited the same logical file -- matched by
+/// tag name + filename, since paths differ across devices -- while
+/// both offline), the losing version's bytes get archived here
+/// before being overwritten, rather than discarded. tag_name +
+/// file_name identify "the same logical document" across devices;
+/// content_hash identifies this specific version's bytes.
+fn migrate_add_file_versioning(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(file_tags)")?;
+    let has_last_modified = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .any(|name| name == "last_modified");
+    drop(stmt);
+    if !has_last_modified {
+        conn.execute("ALTER TABLE file_tags ADD COLUMN last_modified INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+
+    conn.execute(
+        r#"
+        CREATE TABLE IF NOT EXISTS file_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tag_name TEXT NOT NULL,
+            file_name TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            timestamp INTEGER NOT NULL,
+            archived_path TEXT NOT NULL
+        )
+        "#,
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_file_versions_lookup ON file_versions(tag_name, file_name, timestamp)",
+        [],
+    )?;
     Ok(())
 }
 
