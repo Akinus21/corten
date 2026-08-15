@@ -104,6 +104,14 @@ async fn push(State(state): State<Arc<BeamsState>>, Json(input): Json<PushIn>) -
                 if staged_matches {
                     let tag_name = event.payload.get("tag_name").and_then(|v| v.as_str());
                     let tagged = tag_name.and_then(|tn| {
+                        let tombstoned_after = db::tags::get_tombstone_by_name(&conn, tn)
+                            .ok()
+                            .flatten()
+                            .map(|deleted_at| deleted_at > event.timestamp)
+                            .unwrap_or(false);
+                        if tombstoned_after {
+                            return None;
+                        }
                         let tag_id = db::tags::get_or_create_tag_raw(&conn, tn, "").ok()?;
                         let path_str = staged_path.to_string_lossy().to_string();
                         db::files::tag_file_raw(&conn, &path_str, tag_id).ok().map(|_| ())

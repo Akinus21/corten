@@ -53,6 +53,75 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     conn.execute(CREATE_CONFIG_TABLE, [])?;
     conn.execute(CREATE_SYNC_LOG_TABLE, [])?;
     migrate_add_content_hash(conn)?;
+    migrate_add_tag_conflict_resolution(conn)?;
+    Ok(())
+}
+
+/// Migration: add conflict-resolution support to tags.
+///   - uuid: a stable identifier that survives renames, so a sync
+///     event can say "this is about tag X" even after X's name has
+///     changed on the device that sent it. The local autoincrement
+///     `id` can't do this -- it's per-device and has no meaning to a
+///     peer.
+///   - last_modified: a timestamp updated on every change, so when a
+///     sync event arrives for a tag that's already been modified
+///     since, we can tell whether the incoming change is actually
+///     newer (apply it) or older (a stale/conflicting write that
+///     lost the race -- discard it) rather than blindly applying
+///     whatever arrives.
+///   - deleted_tags: a small tombstone table recording (uuid,
+///     deleted_at) for tags that have been deleted. Without this, a
+///     file-tag event that's actually OLDER than a delete would
+///     silently resurrect a tag the user deliberately removed, since
+///     there'd be nothing left to compare its timestamp against.
+fn migrate_add_tag_conflict_resolution(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(tags)")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+
+    if !columns.iter().any(|c| c == "uuid") {
+        conn.execute("ALTER TABLE tags ADD COLUMN uuid TEXT", [])?;
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_uuid ON tags(uuid)", [])?;
+    }
+    if !columns.iter().any(|c| c == "last_modified") {
+        conn.execute("ALTER TABLE tags ADD COLUMN last_modified INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+
+    conn.execute(
+        r#"
+        CREATE TABLE IF NOT EXISTS deleted_tags (
+            uuid TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            deleted_at INTEGER NOT NULL
+        )
+        "#,
+        [],
+    )?;
+
+    // Backfill uuid/last_modified for any tags created before this
+    // migration existed (uuid IS NULL after the ALTER TABLE above).
+    let device_id = crate::db::sync::get_or_create_device_id(conn).unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut stmt = conn.prepare("SELECT id FROM tags WHERE uuid IS NULL")?;
+    let ids: Vec<i64> = stmt
+        .query_map([], |row| row.get(0))?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+    for id in ids {
+        let uuid = format!("{}-{}-{}", device_id, id, now);
+        conn.execute(
+            "UPDATE tags SET uuid = ?1, last_modified = ?2 WHERE id = ?3",
+            rusqlite::params![uuid, now, id],
+        )?;
+    }
+
     Ok(())
 }
 

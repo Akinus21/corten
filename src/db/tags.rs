@@ -7,6 +7,25 @@
 use rusqlite::{Connection, Result};
 use serde_json::json;
 
+fn current_timestamp() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// A stable identifier for a new tag -- device_id (globally unique)
+/// plus nanosecond timestamp, so it's unique across devices without
+/// needing a real UUID library dependency.
+fn generate_tag_uuid(conn: &Connection) -> String {
+    let device_id = crate::db::sync::get_or_create_device_id(conn).unwrap_or_default();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}-{}", device_id, nanos)
+}
+
 /// Parse a tag path into its component parts.
 /// Handles both `/` and `.` as separators.
 /// e.g., "school/art/images" -> ["school", "art", "images"]
@@ -40,10 +59,19 @@ pub fn tag_exists(conn: &Connection, name: &str) -> Result<bool> {
 /// a runaway feedback loop (pull an event, apply it, that logs a new
 /// event, push it, peer applies it, that logs another new event on
 /// their side, pull it again, forever).
-pub(crate) fn create_tag_raw(conn: &Connection, name: &str, description: &str) -> Result<i64> {
+pub(crate) fn create_tag_raw(conn: &Connection, name: &str, description: &str, uuid: Option<&str>) -> Result<i64> {
+    let owned_uuid;
+    let uuid_to_use = match uuid {
+        Some(u) => u,
+        None => {
+            owned_uuid = generate_tag_uuid(conn);
+            &owned_uuid
+        }
+    };
+    let now = current_timestamp();
     conn.execute(
-        "INSERT OR IGNORE INTO tags (name, description) VALUES (?1, ?2)",
-        [name, description],
+        "INSERT OR IGNORE INTO tags (name, description, uuid, last_modified) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![name, description, uuid_to_use, now],
     )?;
     crate::db::sync::bump_fs_version(conn);
     conn.query_row(
@@ -54,11 +82,12 @@ pub(crate) fn create_tag_raw(conn: &Connection, name: &str, description: &str) -
 }
 
 pub fn create_tag(conn: &Connection, name: &str, description: &str) -> Result<i64> {
-    let id = create_tag_raw(conn, name, description)?;
+    let id = create_tag_raw(conn, name, description, None)?;
+    let uuid: String = conn.query_row("SELECT uuid FROM tags WHERE id = ?1", [id], |row| row.get(0))?;
     let _ = crate::db::sync::log_event(
         conn,
         "create_tag",
-        &json!({ "name": name, "description": description }),
+        &json!({ "uuid": uuid, "name": name, "description": description }),
     );
     Ok(id)
 }
@@ -84,7 +113,7 @@ pub(crate) fn get_or_create_tag_raw(conn: &Connection, name: &str, description: 
         }
         return Ok(id);
     }
-    create_tag_raw(conn, name, description)
+    create_tag_raw(conn, name, description, None)
 }
 
 /// Create a tag with all its parent component tags.
@@ -169,36 +198,52 @@ pub fn get_all_tags(conn: &Connection) -> Result<Vec<(i64, String, String)>> {
 /// Update a tag without logging a sync event -- see create_tag_raw
 /// for why this matters (apply_event uses this to avoid the
 /// replay-feedback-loop bug).
-pub(crate) fn update_tag_raw(conn: &Connection, tag_id: i64, name: &str, description: &str) -> Result<()> {
+pub(crate) fn update_tag_raw(conn: &Connection, tag_id: i64, name: &str, description: &str, timestamp: Option<i64>) -> Result<()> {
+    let ts = timestamp.unwrap_or_else(current_timestamp);
     conn.execute(
-        "UPDATE tags SET name = ?1, description = ?2 WHERE id = ?3",
-        [name, description, &tag_id.to_string()],
+        "UPDATE tags SET name = ?1, description = ?2, last_modified = ?3 WHERE id = ?4",
+        rusqlite::params![name, description, ts, tag_id],
     )?;
     crate::db::sync::bump_fs_version(conn);
     Ok(())
 }
 
 pub fn update_tag(conn: &Connection, tag_id: i64, name: &str, description: &str) -> Result<()> {
-    // Capture the pre-change name for the sync payload -- tag_id is
-    // a local autoincrement value with no meaning on a peer device,
-    // but the tag's current name is a stable lookup key there.
-    let old_name: Option<String> = conn
-        .query_row("SELECT name FROM tags WHERE id = ?1", [tag_id], |row| row.get(0))
+    // Capture the pre-change name AND uuid for the sync payload --
+    // old_name lets a peer that hasn't seen this tag's uuid yet
+    // (pre-migration data) still find it by name as a fallback; uuid
+    // is the real, rename-proof identity used for conflict resolution.
+    let existing: Option<(String, String)> = conn
+        .query_row("SELECT name, uuid FROM tags WHERE id = ?1", [tag_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .ok();
+    let old_name = existing.as_ref().map(|(n, _)| n.clone());
+    let uuid = existing.as_ref().map(|(_, u)| u.clone());
 
-    update_tag_raw(conn, tag_id, name, description)?;
+    update_tag_raw(conn, tag_id, name, description, None)?;
     let _ = crate::db::sync::log_event(
         conn,
         "update_tag",
-        &json!({ "old_name": old_name, "new_name": name, "description": description }),
+        &json!({ "uuid": uuid, "old_name": old_name, "new_name": name, "description": description }),
     );
     Ok(())
 }
 
 /// Delete a tag without logging a sync event -- see create_tag_raw
 /// for why this matters.
-pub(crate) fn delete_tag_raw(conn: &Connection, name: &str) -> Result<()> {
+/// Delete a tag without logging a sync event -- see create_tag_raw
+/// for why this matters. Records a tombstone (uuid + deletion time)
+/// so a later-arriving event for the same uuid (e.g. a tag_file event
+/// from a peer that tagged a file into this tag before learning it
+/// was deleted) can be compared against when the deletion actually
+/// happened, rather than silently resurrecting a deliberately-removed
+/// tag. The upsert only moves deleted_at forward, never backward, so
+/// replaying an old delete_tag event can't stomp a newer tombstone.
+pub(crate) fn delete_tag_raw(conn: &Connection, name: &str, timestamp: Option<i64>) -> Result<()> {
     if let Some((tag_id, _, _)) = get_tag_by_name(conn, name)? {
+        let uuid: Option<String> = conn
+            .query_row("SELECT uuid FROM tags WHERE id = ?1", [tag_id], |row| row.get(0))
+            .ok();
+        let ts = timestamp.unwrap_or_else(current_timestamp);
         conn.execute(
             "DELETE FROM file_tags WHERE tag_id = ?1",
             [&tag_id.to_string()],
@@ -207,6 +252,14 @@ pub(crate) fn delete_tag_raw(conn: &Connection, name: &str) -> Result<()> {
             "DELETE FROM tags WHERE id = ?1",
             [&tag_id.to_string()],
         )?;
+        if let Some(u) = uuid {
+            conn.execute(
+                "INSERT INTO deleted_tags (uuid, name, deleted_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(uuid) DO UPDATE SET deleted_at = excluded.deleted_at, name = excluded.name
+                 WHERE excluded.deleted_at > deleted_tags.deleted_at",
+                rusqlite::params![u, name, ts],
+            )?;
+        }
         crate::db::sync::bump_fs_version(conn);
     }
     Ok(())
@@ -214,10 +267,14 @@ pub(crate) fn delete_tag_raw(conn: &Connection, name: &str) -> Result<()> {
 
 /// Delete a tag and all its file associations
 pub fn delete_tag(conn: &Connection, name: &str) -> Result<()> {
-    let existed = get_tag_by_name(conn, name)?.is_some();
-    delete_tag_raw(conn, name)?;
+    let existing = get_tag_by_name(conn, name)?;
+    let uuid: Option<String> = existing.as_ref().and_then(|(id, _, _)| {
+        conn.query_row("SELECT uuid FROM tags WHERE id = ?1", [id], |row| row.get(0)).ok()
+    });
+    let existed = existing.is_some();
+    delete_tag_raw(conn, name, None)?;
     if existed {
-        let _ = crate::db::sync::log_event(conn, "delete_tag", &json!({ "name": name }));
+        let _ = crate::db::sync::log_event(conn, "delete_tag", &json!({ "uuid": uuid, "name": name }));
     }
     Ok(())
 }
@@ -242,6 +299,48 @@ pub fn get_tag_by_name(conn: &Connection, name: &str) -> Result<Option<(i64, Str
         Ok(Some((row.get(0)?, row.get(1)?, row.get(2)?)))
     } else {
         Ok(None)
+    }
+}
+
+/// Find a tag by its stable, rename-proof identity rather than its
+/// current name. Returns (id, name, description, last_modified).
+pub(crate) fn get_tag_by_uuid(conn: &Connection, uuid: &str) -> Result<Option<(i64, String, String, i64)>> {
+    let mut stmt = conn.prepare("SELECT id, name, description, last_modified FROM tags WHERE uuid = ?1")?;
+    let mut rows = stmt.query([uuid])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Check whether a tag with this uuid has a deletion tombstone, and
+/// if so, when it was deleted -- used to decide whether a later
+/// tag_file event should resurrect it (event is newer than the
+/// deletion) or be discarded (event is older, the deletion wins).
+pub(crate) fn get_tombstone(conn: &Connection, uuid: &str) -> Result<Option<i64>> {
+    match conn.query_row(
+        "SELECT deleted_at FROM deleted_tags WHERE uuid = ?1",
+        [uuid],
+        |row| row.get(0),
+    ) {
+        Ok(ts) => Ok(Some(ts)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Same as get_tombstone but looked up by name -- used for tag_file
+/// events, which reference a tag by name rather than uuid.
+pub(crate) fn get_tombstone_by_name(conn: &Connection, name: &str) -> Result<Option<i64>> {
+    match conn.query_row(
+        "SELECT deleted_at FROM deleted_tags WHERE name = ?1 ORDER BY deleted_at DESC LIMIT 1",
+        [name],
+        |row| row.get(0),
+    ) {
+        Ok(ts) => Ok(Some(ts)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 

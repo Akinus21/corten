@@ -230,7 +230,8 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
             ) else {
                 return ApplyResult::Skipped;
             };
-            match crate::db::tags::create_tag_raw(conn, name, description) {
+            let uuid = event.payload.get("uuid").and_then(|v| v.as_str());
+            match crate::db::tags::create_tag_raw(conn, name, description, uuid) {
                 Ok(_) => ApplyResult::Applied,
                 Err(_) => ApplyResult::Skipped,
             }
@@ -239,9 +240,35 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
             let Some(name) = event.payload.get("name").and_then(|v| v.as_str()) else {
                 return ApplyResult::Skipped;
             };
-            match crate::db::tags::delete_tag_raw(conn, name) {
-                Ok(_) => ApplyResult::Applied,
-                Err(_) => ApplyResult::Skipped,
+            let uuid = event.payload.get("uuid").and_then(|v| v.as_str());
+
+            // Find the local tag by its stable identity first (survives
+            // renames); fall back to name lookup for events logged
+            // before this migration existed.
+            let local = uuid
+                .and_then(|u| crate::db::tags::get_tag_by_uuid(conn, u).ok().flatten())
+                .or_else(|| {
+                    crate::db::tags::get_tag_by_name(conn, name)
+                        .ok()
+                        .flatten()
+                        .map(|(id, n, d)| (id, n, d, 0i64))
+                });
+
+            match local {
+                Some((_, current_name, _, last_modified)) => {
+                    // Only apply if this delete is actually newer than
+                    // whatever last touched the tag -- an older delete
+                    // arriving late shouldn't undo a newer rename/edit.
+                    if event.timestamp >= last_modified {
+                        match crate::db::tags::delete_tag_raw(conn, &current_name, Some(event.timestamp)) {
+                            Ok(_) => ApplyResult::Applied,
+                            Err(_) => ApplyResult::Skipped,
+                        }
+                    } else {
+                        ApplyResult::Skipped
+                    }
+                }
+                None => ApplyResult::Skipped, // don't know this tag locally; nothing to delete
             }
         }
         "update_tag" => {
@@ -252,16 +279,37 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
             ) else {
                 return ApplyResult::Skipped;
             };
-            // Look up locally by the OLD name (stable identifier at
-            // the time of the change on the originating device) --
-            // tag_id from the remote device is meaningless here.
-            let lookup_name = old_name.unwrap_or(new_name);
-            let local_tag = crate::db::tags::get_tag_by_name(conn, lookup_name).ok().flatten();
+            let uuid = event.payload.get("uuid").and_then(|v| v.as_str());
+
+            // Look up by stable uuid first -- this is what makes
+            // rename conflicts resolvable at all. Looking up by
+            // old_name alone breaks the moment the tag has already
+            // been renamed locally (by an earlier-arriving event or
+            // a local change), since that name no longer exists.
+            let local_tag = uuid
+                .and_then(|u| crate::db::tags::get_tag_by_uuid(conn, u).ok().flatten())
+                .or_else(|| {
+                    let lookup_name = old_name.unwrap_or(new_name);
+                    crate::db::tags::get_tag_by_name(conn, lookup_name)
+                        .ok()
+                        .flatten()
+                        .map(|(id, n, d)| (id, n, d, 0i64))
+                });
+
             match local_tag {
-                Some((local_id, _, _)) => {
-                    match crate::db::tags::update_tag_raw(conn, local_id, new_name, description) {
-                        Ok(_) => ApplyResult::Applied,
-                        Err(_) => ApplyResult::Skipped,
+                Some((local_id, _, _, last_modified)) => {
+                    // Only apply if this rename is actually newer than
+                    // whatever last touched the tag locally -- two
+                    // devices renaming the same tag differently while
+                    // both offline now resolves by timestamp instead
+                    // of by whichever event happens to sync first.
+                    if event.timestamp >= last_modified {
+                        match crate::db::tags::update_tag_raw(conn, local_id, new_name, description, Some(event.timestamp)) {
+                            Ok(_) => ApplyResult::Applied,
+                            Err(_) => ApplyResult::Skipped,
+                        }
+                    } else {
+                        ApplyResult::Skipped
                     }
                 }
                 None => ApplyResult::Skipped, // don't know this tag locally; nothing to update
@@ -303,6 +351,19 @@ pub fn apply_event(conn: &Connection, event: &SyncEvent) -> ApplyResult {
                 }
                 ("untag_file", None) => ApplyResult::Skipped, // don't have it, nothing to untag
                 ("tag_file", Some(path)) => {
+                    // Delete-vs-use conflict: if this tag was deleted
+                    // more recently than this tag_file event happened,
+                    // the deletion wins -- don't let an unrelated,
+                    // older tagging action silently resurrect a tag
+                    // someone deliberately removed.
+                    let tombstoned_after = crate::db::tags::get_tombstone_by_name(conn, tag_name)
+                        .ok()
+                        .flatten()
+                        .map(|deleted_at| deleted_at > event.timestamp)
+                        .unwrap_or(false);
+                    if tombstoned_after {
+                        return ApplyResult::Skipped;
+                    }
                     let tag_id = crate::db::tags::get_or_create_tag_raw(conn, tag_name, "").ok();
                     match tag_id {
                         Some(id) => match crate::db::files::tag_file_raw(conn, &path, id) {
