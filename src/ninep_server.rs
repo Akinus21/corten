@@ -1041,7 +1041,18 @@ impl Filesystem for NinepServer {
                     continue;
                 }
                 let entry_size = entry.size();
-                if total + entry_size > count {
+                // Leave real headroom below the requested count rather
+                // than filling right up to it -- protects against any
+                // framing/header overhead in the full RReadDir message
+                // that this per-entry calculation can't see. Filling to
+                // the exact limit risks a response that's actually
+                // oversized on the wire, which the kernel may silently
+                // treat as "complete" rather than requesting a
+                // continuation page -- exactly what caused a large
+                // directory's later entries to vanish entirely rather
+                // than just being deferred to a second TReadDir call.
+                let safe_limit = count.saturating_mul(3) / 4;
+                if total + entry_size > safe_limit {
                     break;
                 }
                 total += entry_size;
