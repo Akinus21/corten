@@ -326,6 +326,7 @@ pub fn save_patina_config(patina: &PatinaConfig) -> std::io::Result<()> {
                 mount: MountConfig::default(),
                 patina: PatinaConfig::default(),
                 beams: BeamsConfig::default(),
+                watcher: WatcherConfig::default(),
             })
     } else {
         Config {
@@ -333,6 +334,7 @@ pub fn save_patina_config(patina: &PatinaConfig) -> std::io::Result<()> {
             mount: MountConfig::default(),
             patina: PatinaConfig::default(),
             beams: BeamsConfig::default(),
+            watcher: WatcherConfig::default(),
         }
     };
     config.patina = patina.clone();

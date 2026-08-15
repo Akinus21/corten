@@ -104,7 +104,7 @@ pub fn get_or_create_tag(conn: &Connection, name: &str, description: &str) -> Re
 pub(crate) fn get_or_create_tag_raw(conn: &Connection, name: &str, description: &str) -> Result<i64> {
     if let Some((id, _, existing_desc)) = get_tag_by_name(conn, name)? {
         if existing_desc.is_empty() && !description.is_empty() {
-            update_tag_raw(conn, id, name, description)?;
+            update_tag_raw(conn, id, name, description, None)?;
         }
         return Ok(id);
     }
