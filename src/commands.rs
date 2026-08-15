@@ -507,32 +507,35 @@ pub fn cmd_tag_folder(folder_path: &str, tag_name: &str, recursive: bool) {
         std::process::exit(1);
     }
 
-    let tag_name = tag_name.trim().to_lowercase();
-    let tag_id = match db::get_or_create_tag(&conn, &tag_name, "") {
-        Ok(id) => id,
-        Err(e) => {
-            eprintln!("Could not create/find tag '{}': {}", tag_name, e);
-            std::process::exit(1);
-        }
-    };
-
-    println!("Tagging files under {} with '{}'...", canonical_folder.display(), tag_name);
-    let mut tagged = 0usize;
-    let mut skipped = 0usize;
-    tag_folder_walk(&conn, &canonical_folder, tag_id, recursive, &mut tagged, &mut skipped);
+    let base_tag_name = tag_name.trim().to_lowercase();
 
     println!(
-        "Done: tagged {} file(s) with '{}'{}.",
+        "Tagging files under {} with '{}' (mirroring subfolders as nested tags)...",
+        canonical_folder.display(),
+        base_tag_name
+    );
+    let mut tagged = 0usize;
+    let mut skipped = 0usize;
+    tag_folder_walk(&conn, &canonical_folder, &base_tag_name, recursive, &mut tagged, &mut skipped);
+
+    println!(
+        "Done: tagged {} file(s) under '{}'{}.",
         tagged,
-        tag_name,
+        base_tag_name,
         if skipped > 0 { format!(" ({} skipped -- hidden or unreadable)", skipped) } else { String::new() }
     );
 }
 
+/// Walks a real directory, tagging files with a tag name that mirrors
+/// the folder structure -- a file at <root>/Foo/Bar/doc.txt gets
+/// tagged with "<current_tag_name>/Foo/Bar", not just
+/// "<current_tag_name>". Each nested tag is created lazily (only
+/// when a file actually needs it), so folders containing only other
+/// folders don't generate empty, unused tags.
 fn tag_folder_walk(
     conn: &rusqlite::Connection,
     dir: &std::path::Path,
-    tag_id: i64,
+    current_tag_name: &str,
     recursive: bool,
     tagged: &mut usize,
     skipped: &mut usize,
@@ -541,6 +544,8 @@ fn tag_folder_walk(
         Ok(e) => e,
         Err(_) => return,
     };
+    let mut current_tag_id: Option<i64> = None;
+
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
@@ -550,10 +555,26 @@ fn tag_folder_walk(
         }
         if path.is_dir() {
             if recursive {
-                tag_folder_walk(conn, &path, tag_id, recursive, tagged, skipped);
+                let nested_tag_name = format!("{}/{}", current_tag_name, name);
+                tag_folder_walk(conn, &path, &nested_tag_name, recursive, tagged, skipped);
             }
             continue;
         }
+
+        let tag_id = match current_tag_id {
+            Some(id) => id,
+            None => match db::get_or_create_tag(conn, current_tag_name, "") {
+                Ok(id) => {
+                    current_tag_id = Some(id);
+                    id
+                }
+                Err(_) => {
+                    *skipped += 1;
+                    continue;
+                }
+            },
+        };
+
         let canonical_file = path.to_string_lossy().to_string();
         match db::tag_file(conn, &canonical_file, tag_id) {
             Ok(_) => {
