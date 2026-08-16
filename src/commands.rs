@@ -704,6 +704,22 @@ fn tag_folder_walk(
         };
 
         let canonical_file = path.to_string_lossy().to_string();
+
+        // Cheap existence check before hashing -- avoids re-hashing
+        // every already-tagged file on every scan, which is both
+        // slow at scale and was inflating the "tagged" count with
+        // no-op re-tags rather than genuinely new files.
+        let already_tagged: bool = conn
+            .query_row(
+                "SELECT 1 FROM file_tags WHERE file_path = ?1 AND tag_id = ?2",
+                rusqlite::params![canonical_file, tag_id],
+                |_| Ok(()),
+            )
+            .is_ok();
+        if already_tagged {
+            continue;
+        }
+
         match db::tag_file(conn, &canonical_file, tag_id) {
             Ok(_) => {
                 *tagged += 1;
