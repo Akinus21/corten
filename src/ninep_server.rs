@@ -1013,9 +1013,22 @@ impl Filesystem for NinepServer {
         Box::pin(async move {
             let mut dir_data = DirEntryData::new();
             let mut total: u32 = 0;
+            let mut entry_count: u32 = 0;
+            // Hard cap on entry count, independent of the byte-size
+            // check below. The size-based margin alone wasn't
+            // reliably limiting responses in practice (a directory
+            // with hundreds of long, deeply-nested names still came
+            // back in one oversized response) -- this is a much more
+            // conservative, unambiguous safeguard that forces the
+            // kernel into a real continuation sequence for any large
+            // directory, regardless of how the byte math works out.
+            const MAX_ENTRIES_PER_RESPONSE: u32 = 200;
             for entry in entries {
                 if entry.offset <= offset {
                     continue;
+                }
+                if entry_count >= MAX_ENTRIES_PER_RESPONSE {
+                    break;
                 }
                 let entry_size = entry.size();
                 // Leave real headroom below the requested count rather
@@ -1033,6 +1046,7 @@ impl Filesystem for NinepServer {
                     break;
                 }
                 total += entry_size;
+                entry_count += 1;
                 dir_data.push(entry);
             }
             Ok(FCall::RReadDir {
