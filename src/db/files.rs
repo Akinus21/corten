@@ -260,6 +260,21 @@ pub fn get_all_file_tags(conn: &Connection) -> Result<Vec<(String, i64, String, 
     Ok(file_tags)
 }
 
+/// Files tagged with one specific tag -- filtered at the SQL level
+/// via the tag_id index, rather than fetching every file_tags row in
+/// the database and filtering in Rust. This is the query hot paths
+/// (directory listings, rename checks) should use instead of
+/// get_all_file_tags whenever they only care about one tag.
+pub fn get_file_tags_for_tag(conn: &Connection, tag_id: i64) -> Result<Vec<(String, Option<String>)>> {
+    let mut stmt = conn.prepare(
+        "SELECT file_path, content_hash FROM file_tags WHERE tag_id = ?1 ORDER BY file_path"
+    )?;
+    let rows = stmt
+        .query_map([tag_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

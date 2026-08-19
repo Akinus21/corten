@@ -58,15 +58,14 @@ fn file_qid_path(file_path: &str) -> u64 {
 /// stored -- not just the directory's own last path component.
 fn find_file_in_tag(parent_tag_name: &str, basename: &str) -> Option<String> {
     let conn = db::init_db().ok()?;
-    let file_tags = db::get_all_file_tags(&conn).ok()?;
-    for (file_path, _, ft_tag_name, _) in file_tags {
-        if ft_tag_name == parent_tag_name {
-            let this_basename = std::path::Path::new(&file_path)
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string());
-            if this_basename.as_deref() == Some(basename) {
-                return Some(file_path);
-            }
+    let tag_id = db::tags::find_tag_id_fast(&conn, parent_tag_name).ok().flatten()?;
+    let file_tags = db::get_file_tags_for_tag(&conn, tag_id).ok()?;
+    for (file_path, _) in file_tags {
+        let this_basename = std::path::Path::new(&file_path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string());
+        if this_basename.as_deref() == Some(basename) {
+            return Some(file_path);
         }
     }
     None
@@ -91,8 +90,7 @@ fn find_file_for_path(path: &PathBuf) -> Option<String> {
 /// "school/SE5346-Sys-Arch-and-Des").
 fn find_tag_id(full_tag_name: &str) -> Option<i64> {
     let conn = db::init_db().ok()?;
-    let tags = db::get_all_tags(&conn).ok()?;
-    tags.into_iter().find(|(_, name, _)| name == full_tag_name).map(|(id, _, _)| id)
+    db::tags::find_tag_id_fast(&conn, full_tag_name).ok().flatten()
 }
 
 /// Move a tag and its entire nested subtree to a new path in one
@@ -106,24 +104,18 @@ fn find_tag_id(full_tag_name: &str) -> Option<i64> {
 /// exists at the destination) or if nothing needs moving.
 pub(crate) fn move_tag_subtree(old_path: &str, new_path: &str) -> std::result::Result<(), String> {
     let conn = db::init_db().map_err(|e| e.to_string())?;
-    let all_tags = db::get_all_tags(&conn).map_err(|e| e.to_string())?;
 
-    let old_prefix = format!("{}/", old_path);
-    let affected: Vec<(i64, String, String)> = all_tags
-        .iter()
-        .filter(|(_, name, _)| name == old_path || name.starts_with(&old_prefix))
-        .cloned()
-        .collect();
+    let affected: Vec<(i64, String, String)> = db::tags::get_tags_with_prefix(&conn, old_path)
+        .map_err(|e| e.to_string())?;
     if affected.is_empty() {
         return Err("nothing to move".to_string());
     }
 
     // Refuse if anything already exists at the destination -- don't
     // silently merge or overwrite an existing tag tree.
-    let new_prefix = format!("{}/", new_path);
-    let collides = all_tags
-        .iter()
-        .any(|(_, name, _)| name == new_path || name.starts_with(&new_prefix));
+    let collides = !db::tags::get_tags_with_prefix(&conn, new_path)
+        .map_err(|e| e.to_string())?
+        .is_empty();
     if collides {
         return Err(format!("destination tag path '{}' already exists", new_path));
     }
@@ -368,20 +360,18 @@ impl NinepServer {
 
         if let Ok(conn) = db::init_db() {
             let fs_ver = crate::db::sync::current_fs_version(&conn) as u32;
-            if let Ok(tags) = db::get_all_tags(&conn) {
+            if let Ok(tags) = db::tags::get_top_level_tags(&conn) {
                 for (i, (id, tag_name, _)) in tags.iter().enumerate() {
-                    if !tag_name.contains('/') {
-                        entries.push(DirEntry {
-                            qid: QId {
-                                typ: QIdType::DIR,
-                                version: fs_ver,
-                                path: 100 + (*id as u64),
-                            },
-                            offset: (i + 3) as u64,
-                            typ: 4,
-                            name: tag_name.clone(),
-                        });
-                    }
+                    entries.push(DirEntry {
+                        qid: QId {
+                            typ: QIdType::DIR,
+                            version: fs_ver,
+                            path: 100 + (*id as u64),
+                        },
+                        offset: (i + 3) as u64,
+                        typ: 4,
+                        name: tag_name.clone(),
+                    });
                 }
             }
         }
@@ -405,9 +395,9 @@ impl NinepServer {
 
         if let Ok(conn) = db::init_db() {
             let fs_ver = crate::db::sync::current_fs_version(&conn) as u32;
-            if let Ok(file_tags) = db::get_all_file_tags(&conn) {
-                for (path, _, ft_tag_name, _) in file_tags {
-                    if ft_tag_name == tag_name {
+            if let Ok(Some(tag_id)) = db::tags::find_tag_id_fast(&conn, tag_name) {
+                if let Ok(file_tags) = db::get_file_tags_for_tag(&conn, tag_id) {
+                    for (path, _) in file_tags {
                         let file_name = std::path::Path::new(&path)
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())
@@ -425,11 +415,10 @@ impl NinepServer {
                     }
                 }
             }
-            if let Ok(tags) = db::get_all_tags(&conn) {
+            if let Ok(tags) = db::tags::get_tags_with_prefix(&conn, tag_name) {
                 let prefix = format!("{}/", tag_name);
                 for (child_id, child_name, _) in tags {
-                    if child_name.starts_with(&prefix) {
-                        let child_short_name = &child_name[prefix.len()..];
+                    if let Some(child_short_name) = child_name.strip_prefix(&prefix) {
                         entries.push(DirEntry {
                             qid: QId {
                                 typ: QIdType::DIR,
@@ -688,13 +677,8 @@ impl Filesystem for NinepServer {
 
                     let mut result = 0u64;
                     if let Ok(conn) = db::init_db() {
-                        if let Ok(tags) = db::get_all_tags(&conn) {
-                            for (id, name, _) in tags.iter() {
-                                if name == &last {
-                                    result = 100 + (*id as u64);
-                                    break;
-                                }
-                            }
+                        if let Ok(Some(id)) = db::tags::find_tag_id_fast(&conn, &last) {
+                            result = 100 + (id as u64);
                         }
                     }
                     if result == 0 {
@@ -842,13 +826,8 @@ impl Filesystem for NinepServer {
                     .to_string();
                 let mut found: Option<u64> = None;
                 if let Ok(conn) = db::init_db() {
-                    if let Ok(tags) = db::get_all_tags(&conn) {
-                        for (id, name, _) in tags.iter() {
-                            if name == &last {
-                                found = Some(100 + (*id as u64));
-                                break;
-                            }
-                        }
+                    if let Ok(Some(id)) = db::tags::find_tag_id_fast(&conn, &last) {
+                        found = Some(100 + (id as u64));
                     }
                 }
                 match found {
@@ -1020,9 +999,7 @@ impl Filesystem for NinepServer {
             // Verify the tag actually exists in the database before
             // listing its file tags.
             let tag_exists = if let Ok(conn) = db::init_db() {
-                db::get_all_tags(&conn)
-                    .map(|tags| tags.iter().any(|(_, n, _)| n == &last))
-                    .unwrap_or(false)
+                db::tags::find_tag_id_fast(&conn, &last).map(|r| r.is_some()).unwrap_or(false)
             } else {
                 false
             };
@@ -1326,14 +1303,14 @@ impl Filesystem for NinepServer {
                     Ok(c) => c,
                     Err(_) => return Err(Error::No(EPERM)),
                 };
-                let has_files = db::get_all_file_tags(&conn)
-                    .map(|ft| ft.iter().any(|(_, _, tn, _)| tn == &target_tag_name))
+                let has_files = db::tags::find_tag_id_fast(&conn, &target_tag_name)
+                    .ok()
+                    .flatten()
+                    .and_then(|id| db::get_file_tags_for_tag(&conn, id).ok())
+                    .map(|ft| !ft.is_empty())
                     .unwrap_or(false);
-                let has_children = db::get_all_tags(&conn)
-                    .map(|tags| {
-                        tags.iter()
-                            .any(|(_, n, _)| n.starts_with(&format!("{}/", target_tag_name)))
-                    })
+                let has_children = db::tags::get_tags_with_prefix(&conn, &target_tag_name)
+                    .map(|tags| tags.iter().any(|(_, n, _)| n != &target_tag_name))
                     .unwrap_or(false);
                 if has_files || has_children {
                     return Err(Error::No(ENOTEMPTY));
@@ -1413,13 +1390,8 @@ fn resolve_one(path: &PathBuf, name: &str) -> std::result::Result<(PathBuf, QId)
 
             let mut path_id: Option<u64> = None;
             if let Ok(conn) = db::init_db() {
-                if let Ok(tags) = db::get_all_tags(&conn) {
-                    for (id, name, _) in tags.iter() {
-                        if name == &tag_name {
-                            path_id = Some(100 + (*id as u64));
-                            break;
-                        }
-                    }
+                if let Ok(Some(id)) = db::tags::find_tag_id_fast(&conn, &tag_name) {
+                    path_id = Some(100 + (id as u64));
                 }
             }
 

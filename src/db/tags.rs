@@ -189,6 +189,48 @@ pub fn get_all_tags(conn: &Connection) -> Result<Vec<(i64, String, String)>> {
     Ok(tags)
 }
 
+/// Tags whose name is exactly `prefix` or starts with `prefix/` --
+/// filtered at the SQL level via LIKE, so listing a tag's children
+/// (potentially thousands of descendants at scale) doesn't require
+/// fetching every tag in the database and filtering in Rust.
+pub(crate) fn get_tags_with_prefix(conn: &Connection, prefix: &str) -> Result<Vec<(i64, String, String)>> {
+    let like_pattern = format!("{}/%", prefix.replace('%', "\\%").replace('_', "\\_"));
+    let mut stmt = conn.prepare(
+        "SELECT id, name, description FROM tags WHERE name = ?1 OR name LIKE ?2 ESCAPE '\\' ORDER BY name"
+    )?;
+    let tags = stmt
+        .query_map(rusqlite::params![prefix, like_pattern], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    Ok(tags)
+}
+
+/// Fast id lookup by exact name, using the UNIQUE index on
+/// tags(name) -- an O(log n) lookup instead of fetching every tag
+/// and scanning in Rust.
+pub(crate) fn find_tag_id_fast(conn: &Connection, name: &str) -> Result<Option<i64>> {
+    match conn.query_row("SELECT id FROM tags WHERE name = ?1", [name], |row| row.get(0)) {
+        Ok(id) => Ok(Some(id)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Top-level tags only (no slash in the name) -- filtered at the SQL
+/// level, so listing the mount's root doesn't need to fetch every
+/// deeply-nested tag in the database just to discard almost all of
+/// them in Rust.
+pub(crate) fn get_top_level_tags(conn: &Connection) -> Result<Vec<(i64, String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, description FROM tags WHERE name NOT LIKE '%/%' ORDER BY name"
+    )?;
+    let tags = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>>>()?;
+    Ok(tags)
+}
+
 /// Update a tag's name and description
 /// Update a tag without logging a sync event -- see create_tag_raw
 /// for why this matters (apply_event uses this to avoid the

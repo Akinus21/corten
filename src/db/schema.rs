@@ -186,5 +186,18 @@ fn migrate_add_content_hash(conn: &rusqlite::Connection) -> rusqlite::Result<()>
             [],
         )?;
     }
+
+    // tag_id and file_path are the columns every hot-path lookup
+    // filters on (directory listings by tag_id, orphan/conflict
+    // checks by file_path) -- without these, even a properly
+    // filtered WHERE clause still means a full table scan.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_file_tags_tag_id ON file_tags(tag_id)",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_file_tags_file_path ON file_tags(file_path)",
+        [],
+    )?;
     Ok(())
 }
