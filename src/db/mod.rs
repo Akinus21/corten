@@ -18,7 +18,7 @@ use rusqlite::{Connection, Result};
 use std::path::PathBuf;
 
 #[allow(unused_imports)]
-pub use files::{get_all_file_tags, get_file_tags, get_tags_for_file, tag_file, tag_file_with_parents, untag_file};
+pub use files::{get_all_file_tags, get_file_tags, get_file_tags_for_tag, get_tags_for_file, tag_file, tag_file_with_parents, untag_file};
 pub use query::query_files;
 pub use sync::{get_events_since, get_own_events_since, get_or_create_device_id, get_cursor, set_cursor, latest_event_id, log_event, apply_event, backfill, bump_fs_version, current_fs_version, ApplyResult, SyncEvent};
 pub use tags::{
