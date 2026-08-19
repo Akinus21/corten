@@ -97,18 +97,7 @@ fn main() {
                 if !is_root {
                     logging::warn("corten mount invoked without root, will re-exec via sudo");
                     let exe = std::env::current_exe().unwrap();
-                    // sudo resets the environment by default, which
-                    // drops LD_LIBRARY_PATH -- without this, the
-                    // root-owned re-exec'd process can't find
-                    // Homebrew's shared libraries even though the
-                    // parent process (running as the normal user)
-                    // could. "sudo VAR=value command" sets it
-                    // explicitly for just this invocation regardless
-                    // of sudo's env_reset setting.
-                    let ld_library_path = std::env::var("LD_LIBRARY_PATH")
-                        .unwrap_or_else(|_| "/home/linuxbrew/.linuxbrew/lib".to_string());
                     let result = std::process::Command::new("sudo")
-                        .arg(format!("LD_LIBRARY_PATH={}", ld_library_path))
                         .arg(&exe)
                         .args(&["mount"])
                         .args(env::args().skip(2))
