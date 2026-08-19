@@ -419,6 +419,22 @@ impl NinepServer {
                 let prefix = format!("{}/", tag_name);
                 for (child_id, child_name, _) in tags {
                     if let Some(child_short_name) = child_name.strip_prefix(&prefix) {
+                        // Only direct children -- a deeper descendant
+                        // (e.g. "MATLAB/Examples" when listing
+                        // "documents") still has a slash in what's
+                        // left after stripping the prefix, and gets
+                        // skipped here. It'll show up on its own when
+                        // the client walks into "MATLAB" separately.
+                        // This is what keeps any single directory's
+                        // listing small regardless of how large the
+                        // whole subtree is -- the kernel doesn't
+                        // reliably request continuation pages, so the
+                        // real fix is never needing them in the first
+                        // place, not tuning how aggressively we
+                        // truncate.
+                        if child_short_name.contains('/') {
+                            continue;
+                        }
                         entries.push(DirEntry {
                             qid: QId {
                                 typ: QIdType::DIR,
