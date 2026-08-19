@@ -119,6 +119,17 @@ jobs:
       - name: Update Cargo.toml and commit BEFORE build
         run: |
           echo "Update Cargo.toml step starting"
+          # Sync to the real remote tip before committing -- without
+          # this, a re-run of this job (e.g. two pushes landing close
+          # together) can start from a checkout that's already stale
+          # by the time it reaches the Push step, since an earlier
+          # run's own version-bump commit already advanced main past
+          # it. This must happen after version number computation
+          # (above, which reads existing tags) but before editing the
+          # manifest, so the new commit's parent is always the actual
+          # current tip.
+          git fetch origin main
+          git reset --hard origin/main
           sed -i '/^\[package\]/,/^\[/ { s/^version = ".*"/version = "${{ steps.version.outputs.NEW_VERSION }}"/ }' Cargo.toml
           grep '^version = ' Cargo.toml
           git add -A
