@@ -5,7 +5,6 @@ mod ingest;
 mod logging;
 mod models;
 mod mcp;
-mod patina;
 mod beams;
 mod suggest;
 mod watcher;
@@ -26,8 +25,7 @@ fn main() {
     // rotate the log too, meaning any of them could silently wipe out
     // another one's just-written entries before `corten logs` ever
     // got a chance to show them.
-    let should_init = matches!(cmd, "mount" | "ninep-server")
-        || (cmd == "patina" && args.get(2).map(|s| s.as_str()) == Some("serve"));
+    let should_init = matches!(cmd, "mount" | "ninep-server");
     if should_init {
         logging::init();
     }
@@ -58,6 +56,8 @@ fn main() {
             println!("               Usage: corten suggest [path]");
             println!("  tag          Tag a file with given tags");
             println!("               Usage: corten tag <file> <tags>");
+            println!("  untag        Remove tags from a file");
+            println!("               Usage: corten untag <file> <tags>");
             println!("  new-tag      Create a new tag with description");
             println!("               Usage: corten new-tag <name> <description>");
             println!("  edit-tag     Edit an existing tag's name and/or description");
@@ -402,6 +402,19 @@ fn main() {
                 }
             }
         }
+        "untag" => {
+            let file_path = args.get(2).map(|s| s.as_str());
+            let tags = args.get(3).map(|s| s.as_str());
+            match (file_path, tags) {
+                (Some(fp), Some(t)) => {
+                    commands::cmd_untag(fp, t);
+                }
+                _ => {
+                    eprintln!("Usage: corten untag <file> <tags>");
+                    std::process::exit(1);
+                }
+            }
+        }
         "new-tag" => {
             let name = args.get(2).map(|s| s.as_str());
             let description = args.get(3).map(|s| s.as_str()).unwrap_or("");
@@ -556,25 +569,6 @@ fn main() {
                     eprintln!("Usage: corten automount <enable|disable>");
                     eprintln!("  enable  - run corten mount automatically at boot/login (needs a sudoers NOPASSWD rule -- instructions printed)");
                     eprintln!("  disable - stop automounting at boot/login");
-                    std::process::exit(1);
-                }
-            }
-        }
-        "patina" => {
-            match args.get(2).map(|s| s.as_str()) {
-                Some("start") => commands::start_patina(),
-                Some("stop") => commands::stop_patina(),
-                Some("status") => commands::patina_status(),
-                Some("serve") => {
-                    tokio::runtime::Runtime::new()
-                        .unwrap()
-                        .block_on(commands::cmd_patina_serve());
-                }
-                _ => {
-                    eprintln!("Usage: corten patina <start|stop|status>");
-                    eprintln!("  start  - start the Patina web UI (background service)");
-                    eprintln!("  stop   - stop the Patina web UI");
-                    eprintln!("  status - show whether Patina is running");
                     std::process::exit(1);
                 }
             }

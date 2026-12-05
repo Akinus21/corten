@@ -73,7 +73,7 @@ fn get_pid_file() -> std::path::PathBuf {
 
 pub fn is_server_running() -> bool {
     let pid_file = get_pid_file();
-    
+
     #[cfg(unix)]
     {
         if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
@@ -89,8 +89,47 @@ pub fn is_server_running() -> bool {
             }
         }
     }
-    
-    false
+
+    // The PID file only exists when corten's own launcher started the
+    // server. A server started any other way — the systemd --user unit
+    // at login, a manual `corten ninep-server` — leaves no PID file,
+    // and this check used to report "not running" while a healthy
+    // server held the port, which then made `corten mount` refuse to
+    // run at all. Probe the port instead: if it answers a 9P TVersion
+    // handshake, a 9P server is up.
+    ninep_server_responds()
+}
+
+/// Send a 9P TVersion and report whether an RVersion comes back.
+fn ninep_server_responds() -> bool {
+    use std::io::{Read, Write};
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], NINEP_PORT));
+    let mut stream = match std::net::TcpStream::connect_timeout(
+        &addr,
+        std::time::Duration::from_millis(300),
+    ) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(300)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(300)));
+    // TVersion frame: size=21, type=100, tag=0xFFFF, msize=8192,
+    // version="9P2000.L" (2-byte length prefix + 8 bytes).
+    let mut msg = Vec::with_capacity(21);
+    msg.extend_from_slice(&21u32.to_le_bytes());
+    msg.push(100);
+    msg.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    msg.extend_from_slice(&8192u32.to_le_bytes());
+    msg.extend_from_slice(&8u16.to_le_bytes());
+    msg.extend_from_slice(b"9P2000.L");
+    if stream.write_all(&msg).is_err() {
+        return false;
+    }
+    let mut hdr = [0u8; 5];
+    if stream.read_exact(&mut hdr).is_err() {
+        return false;
+    }
+    hdr[4] == 101 // RVersion
 }
 
 pub fn port_listeners_process_name() -> Option<String> {
@@ -805,6 +844,32 @@ pub fn cmd_tag(file_path: &str, tags_input: &str) {
     }
 }
 
+pub fn cmd_untag(file_path: &str, tags_input: &str) {
+    let conn = match db::init_db() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error opening database: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let canonical_path = std::fs::canonicalize(file_path)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| file_path.to_string());
+
+    let mut removed = Vec::new();
+    for tag in tags_input.split(',').map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        match db::untag_file(&conn, &canonical_path, tag) {
+            Ok(_) => removed.push(tag.to_string()),
+            Err(e) => {
+                eprintln!("Error removing tag '{}': {}", tag, e);
+                std::process::exit(1);
+            }
+        }
+    }
+    println!("Removed tag(s) {} from '{}'", removed.join(", "), canonical_path);
+}
+
 pub fn cmd_new_tag(name: &str, description: &str) {
     let name_lower = name.to_lowercase();
 
@@ -1030,15 +1095,6 @@ fn whoami() -> String {
 
 pub async fn cmd_mcp(port: u16) {
     crate::mcp::server::start_server(port).await;
-}
-
-/// The actual blocking Patina server process. This is what the
-/// systemd unit's ExecStart runs; `corten patina start` installs and
-/// starts that unit rather than running this directly, so the server
-/// keeps running after the invoking terminal closes.
-pub async fn cmd_patina_serve() {
-    let config = crate::ai::config::load_patina_config();
-    crate::patina::server::start_server(config.port).await;
 }
 
 const BEAMS_SERVICE_NAME: &str = "corten-beams-sync.service";
@@ -1406,78 +1462,4 @@ pub fn cmd_beams_backfill() {
             std::process::exit(1);
         }
     }
-}
-
-const PATINA_UNIT_NAME: &str = "corten-patina.service";
-
-/// Install (if needed) and start the Patina systemd --user service.
-/// Patina never needs root, so unlike the 9P server this runs
-/// entirely as the invoking user -- no sudo re-exec required.
-pub fn start_patina() {
-    let exe = match stable_corten_path() {
-        Some(p) => p,
-        None => {
-            eprintln!("Could not find 'corten' on PATH via `which`. Is it installed via Homebrew and on your PATH?");
-            return;
-        }
-    };
-
-    let unit_dir = crate::ai::config::get_real_home_dir()
-        .join(".config")
-        .join("systemd")
-        .join("user");
-    if let Err(e) = std::fs::create_dir_all(&unit_dir) {
-        eprintln!("Could not create systemd user unit directory: {}", e);
-        return;
-    }
-    let unit_path = unit_dir.join(PATINA_UNIT_NAME);
-    let unit_contents = format!(
-        "[Unit]\nDescription=Corten Patina web UI\n\n[Service]\nType=simple\nExecStart={} patina serve\nRestart=on-failure\n",
-        exe,
-    );
-    if let Err(e) = std::fs::write(&unit_path, unit_contents) {
-        eprintln!("Could not write Patina systemd unit: {}", e);
-        return;
-    }
-
-    let systemctl = |args: &[&str]| -> bool {
-        std::process::Command::new("systemctl")
-            .arg("--user")
-            .args(args)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    };
-
-    systemctl(&["daemon-reload"]);
-    if systemctl(&["restart", PATINA_UNIT_NAME]) {
-        let config = crate::ai::config::load_patina_config();
-        println!("Patina started on port {}.", config.port);
-    } else {
-        eprintln!("Failed to start Patina. Check: systemctl --user status {}", PATINA_UNIT_NAME);
-    }
-}
-
-pub fn stop_patina() {
-    let stopped = std::process::Command::new("systemctl")
-        .arg("--user")
-        .arg("stop")
-        .arg(PATINA_UNIT_NAME)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if stopped {
-        println!("Patina stopped.");
-    } else {
-        eprintln!("Patina was not running (or failed to stop).");
-    }
-}
-
-pub fn patina_status() {
-    let _ = std::process::Command::new("systemctl")
-        .arg("--user")
-        .arg("status")
-        .arg(PATINA_UNIT_NAME)
-        .arg("--no-pager")
-        .status();
 }
