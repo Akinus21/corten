@@ -33,8 +33,11 @@ fn main() {
     }
 
     match cmd {
+        "--version" | "-V" | "version" => {
+            println!("corten {}", env!("CARGO_PKG_VERSION"));
+        }
         "--help" | "-h" | "help" | "" => {
-            println!("corten 0.0.1");
+            println!("corten {}", env!("CARGO_PKG_VERSION"));
             println!("Usage: corten <command>");
             println!("Commands:");
             println!("  help         Show this help message");
@@ -144,12 +147,6 @@ fn main() {
                     }
                 }
 
-                if let Some(name) = commands::port_listeners_process_name() {
-                    logging::error(&format!("port {} already in use by {}", commands::NINEP_PORT, name));
-                    eprintln!("Port {} is already in use by '{}'. Stop that process or change NINEP_PORT.", commands::NINEP_PORT, name);
-                    std::process::exit(1);
-                }
-
                 // Auto-unmount any existing corten mount at this path. This
                 // makes `corten mount` idempotent: if the user forgot to
                 // unmount before, or if a previous session left a stale
@@ -212,7 +209,19 @@ fn main() {
                     eprintln!("{} fully unmounted.", mp_for_check);
                 }
 
-                if !commands::is_server_running() {
+                if commands::is_server_running() {
+                    println!("9P server already running.");
+                } else if let Some(name) = commands::port_listeners_process_name() {
+                    // The port is held by something that is NOT our server
+                    // (is_server_running() above checks our PID file plus
+                    // the port). Refuse rather than mount against a
+                    // foreign 9P server. This check must come second: when
+                    // it ran first, a healthy already-running corten server
+                    // made every `corten mount` fail with "port in use".
+                    logging::error(&format!("port {} already in use by {}", commands::NINEP_PORT, name));
+                    eprintln!("Port {} is already in use by '{}'. Stop that process or change NINEP_PORT.", commands::NINEP_PORT, name);
+                    std::process::exit(1);
+                } else {
                     commands::start_ninep_server_bg();
                     // Wait for the server to actually be listening AND
                     // accepting connections. Just polling the port is
@@ -236,8 +245,6 @@ fn main() {
                             std::process::exit(1);
                         }
                     }
-                } else {
-                    println!("9P server already running.");
                 }
 
                 if std::process::Command::new("mount").arg("--version").output().is_err() {

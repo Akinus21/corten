@@ -56,15 +56,20 @@ tag becomes a directory; the files inside are the files bearing that tag.
 Hierarchical tags (e.g. `school/art`) appear as nested directories.
 
 ```bash
-# As root, the easiest path:
-sudo corten init        # one-time: sets up the corten group, sudoers, capabilities
-sudo corten mount       # mounts at /mnt/corten by default
-sudo corten mount ~/my-tags  # or anywhere you can write to
-
-# As a regular user (after `sudo corten init`):
-corten mount             # re-execs itself with sudo
+corten init              # initialize the database
+corten mount             # mounts at /mnt/corten by default
+corten mount ~/my-tags   # or anywhere you can write to
 corten unmount           # tears it down
 ```
+
+`corten mount` needs root for the kernel mount, and it handles that
+itself: run it as your regular user and it re-execs through `sudo`
+(you'll get one password prompt). Do **not** run `sudo corten mount`
+yourself — with a Homebrew install, `sudo`'s `secure_path` does not
+include Homebrew's bin directory, so sudo cannot find the `corten`
+binary at all ("sudo: corten: command not found"). If you ever must
+invoke it under sudo directly, use the full path:
+`sudo "$(which corten)" mount`.
 
 ### Requirements
 
@@ -114,8 +119,8 @@ mount_point = "/mnt/corten"
 ### Homebrew (Linux)
 
 ```bash
-brew tap akinus/forgejo https://forge.akinus21.com/akinus/homebrew-akinus21-forge.git
-brew install corten
+brew tap akinus21/tap
+brew install akinus21/tap/corten
 ```
 
 ### From Source

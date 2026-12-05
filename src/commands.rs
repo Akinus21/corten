@@ -174,13 +174,13 @@ fn setup_corten_group() -> std::io::Result<()> {
     
     std::fs::create_dir_all("/etc/sudoers.d")?;
     
-    let sudoers_content = format!("%corten ALL=(ALL) NOPASSWD: {}\n", exe.to_string_lossy());
+    let sudoers_content = format!("%corten ALL=(ALL) NOPASSWD: {}\n", stable_exe_path().to_string_lossy());
     std::fs::write("/etc/sudoers.d/corten", &sudoers_content)?;
     std::process::Command::new("chmod")
         .arg("0440")
         .arg("/etc/sudoers.d/corten")
         .output()?;
-    
+
     std::process::Command::new("setcap")
         .arg("cap_net_bind_service=+ep")
         .arg(&exe)
@@ -227,10 +227,31 @@ pub fn stop_ninep_server() {
     cleanup_pid_file();
 }
 
+/// Path to reference in generated systemd units and sudoers rules.
+/// `current_exe()` resolves through Homebrew's bin symlink into the
+/// versioned Cellar directory, which brew deletes on the next upgrade —
+/// a unit or sudoers rule pointing there silently breaks on every
+/// upgrade. When the exe lives in a Cellar layout, return the stable
+/// `<prefix>/bin/<name>` symlink path instead.
+fn stable_exe_path() -> std::path::PathBuf {
+    let exe = std::env::current_exe()
+        .unwrap_or_else(|_| std::path::PathBuf::from("corten"));
+    let s = exe.to_string_lossy().to_string();
+    if let Some(idx) = s.find("/Cellar/") {
+        if let Some(name) = exe.file_name().map(|n| n.to_string_lossy().to_string()) {
+            let stable = std::path::PathBuf::from(format!("{}/bin/{}", &s[..idx], name));
+            if stable.exists() {
+                return stable;
+            }
+        }
+    }
+    exe
+}
+
 pub fn start_ninep_server_bg() {
     cleanup_pid_file();
 
-    let exe = std::env::current_exe().unwrap();
+    let exe = stable_exe_path();
 
     if is_root() {
         if let Err(e) = update_sudoers(&exe) {
