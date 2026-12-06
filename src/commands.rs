@@ -325,7 +325,7 @@ pub fn start_ninep_server_bg() {
             let bus_addr = format!("unix:path={}/bus", runtime_dir);
             let unit_name = "corten-ninep-server.service";
             let unit_contents = format!(
-                "[Unit]\nDescription=Corten 9P server\n\n[Service]\nType=simple\nExecStart={} ninep-server --db-path {} --log {}\nRestart=no\n\n[Install]\nWantedBy=default.target\n",
+                "[Unit]\nDescription=Corten 9P server\n\n[Service]\nType=simple\nExecStart={} ninep-server --db-path {} --log {}\nRestart=always\nRestartSec=2\n\n[Install]\nWantedBy=default.target\n",
                 exe.to_string_lossy(),
                 db::get_db_path().to_string_lossy(),
                 ninep_log_str,
